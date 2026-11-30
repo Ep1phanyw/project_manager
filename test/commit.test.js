@@ -69,6 +69,39 @@ test('无论调用方怎么写，落盘顺序都是固定的：project.md 最后
   assert.deepEqual(DOCUMENT_ORDER, ['parts', 'plan', 'acceptanceRun', 'acceptance', 'project'])
 })
 
+test('解析后的值由接缝自己渲染：调用点不再各调 render', () => {
+  const written = []
+  const commit = createCommit({
+    store: {
+      write: (slug, documents) => {
+        written.push(documents)
+      },
+    },
+    render: {
+      parts: (records) => `记录:${records.length}`,
+      acceptanceRun: (records) => (records.length === 0 ? '' : `收尾:${records.length}`),
+    },
+  })
+
+  commit.save('demo', { parts: [{ partId: 'P1' }], acceptanceRun: [] })
+
+  assert.deepEqual(written, [{ parts: '记录:1', acceptanceRun: '' }])
+})
+
+test('要渲染却没有渲染器：立刻报错，不写半份', () => {
+  const written = []
+  const commit = createCommit({
+    store: {
+      write: (slug, documents) => {
+        written.push(documents)
+      },
+    },
+  })
+
+  assert.throws(() => commit.save('demo', { project: { name: 'x' } }), /没有「project」的渲染器/)
+  assert.deepEqual(written, [])
+})
+
 // ── 现状特征：每个操作写哪几份 ────────────────────────────
 // 这一组是「搬结构不许改行为」的尺子：以后要挪渲染（C3b）时，先看它有没有变。
 
