@@ -28,6 +28,7 @@ node scripts/pack-check.js # 打包清单自检
 | `lib/project-state.js` | 状态机与校验器（本项目的心脏） |
 | `lib/decision.js` | 「此刻等用户裁决什么」与收尾进度：判定只在这里 |
 | `lib/store.js` | markdown 落盘 |
+| `lib/commit.js` | 落盘接缝：写哪几份、按什么顺序、拼错 key 就报错 |
 | `lib/format.js` | 给人看的排版 |
 | `lib/panel-data.js`、`lib/panel-routes.js`、`lib/project-reader.js` | 面板的视图模型、路由、按工作区读取 |
 | `lib/skills.js` | 三个随包分发的技能 |

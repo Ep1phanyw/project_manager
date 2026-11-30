@@ -190,7 +190,7 @@
 
 ## 读写的共同规则
 
-- 写入顺序是 `parts.md` → `plan.md` → `acceptance-run.md` → `acceptance.md` → `project.md`，`project.md` 最后落盘；它是「项目存在」的标记，所以写到一半失败不会留下一个能被列出却读不全的项目。
+- 写入顺序是 `parts.md` → `plan.md` → `acceptance-run.md` → `acceptance.md` → `project.md`，`project.md` 最后落盘；它是「项目存在」的标记，所以写到一半失败不会留下一个能被列出却读不全的项目。顺序由 `lib/commit.js` 保证：所有写盘都经过它，拼错文档名会立刻报错，而不是静默少写一份。
 - `project.md` 的结构行必须顶格；`parts.md` 的正文必须缩进。手写时保持这两条，否则解析器会拒绝整份文件。
 - `plan.md` 与 `parts.md` 对顶格行最严格：只接受上面列出的结构行，别的顶格行会让文件读不出来；`acceptance.md` 的非空非标题行也必须是 `## [AC-n]` 标题或上面列出的检查字段。
 - 手改 `阶段：` 骗不过派分闸门：派分看的是「审批」里最后一条确实是批准。
