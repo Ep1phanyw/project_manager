@@ -98,6 +98,34 @@ test('同一份裁决身份相同；换一份（哪怕同类）身份就变', ()
   assert.equal(pure.decisionKey(null), '')
 })
 
+// ── 全局提示点：扫描哪些工作区、怎么算「有东西在等」────────
+
+test('一个工作区里有没有在等的项目：按行上的 waiting 判断', () => {
+  assert.equal(pure.hasWaiting({ projects: [{ ok: true, waiting: true }] }), true)
+  assert.equal(pure.hasWaiting({ projects: [{ ok: true, waiting: false }] }), false)
+  assert.equal(
+    pure.hasWaiting({ projects: [{ ok: false, waiting: true }] }),
+    false,
+    '读不出来的行不该点亮提示点',
+  )
+  assert.equal(pure.hasWaiting({ projects: [] }), false)
+  assert.equal(pure.hasWaiting(null), false)
+})
+
+test('扫描哪些工作区：按路径去重、去掉空的', () => {
+  assert.deepEqual(
+    pure.scanPlan([{ path: 'A' }, { path: 'B' }, { path: 'A' }, { path: '' }, {}, null]),
+    ['A', 'B'],
+  )
+  assert.deepEqual(pure.scanPlan(null), [])
+})
+
+test('任何一个工作区在等，侧栏就该亮', () => {
+  assert.equal(pure.anyWaiting({}), false)
+  assert.equal(pure.anyWaiting({ A: false, B: false }), false)
+  assert.equal(pure.anyWaiting({ A: false, B: true }), true)
+})
+
 // ── 裁决卡片 ──────────────────────────────────────────────
 
 test('计划待批准：卡片有同意与打回两个动作，身份能对上', () => {

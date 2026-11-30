@@ -20,6 +20,8 @@ window.__ModuleLoader__.load({
     const POLL_MS = 2000
     /** 提交裁决的等待上限：卡住的请求不能让按钮永远按不动。 */
     const SUBMIT_TIMEOUT_MS = 15000
+    /** 全局扫描工作区的间隔：只为点亮一个提示点，不必跟面板一样 2 秒。 */
+    const WORKSPACE_POLL_MS = 5000
 
     const CSS = `
       .pp-page{height:100%;overflow-y:auto;box-sizing:border-box;padding:28px 32px 48px;
@@ -102,36 +104,149 @@ window.__ModuleLoader__.load({
       .pp-dot{position:absolute;top:-2px;right:-3px;width:6px;height:6px;border-radius:50%;
         background:var(--dsw-alias-brand-primary,#4d6bfe);
         box-shadow:0 0 0 2px var(--dsw-alias-bg-base,transparent)}
+      .pp-ws-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-left:6px;
+        vertical-align:middle;background:var(--dsw-alias-brand-primary,#4d6bfe)}
+      .pp-candidates{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+      .pp-candidates .pp-line{align-items:center;justify-content:space-between;gap:8px;
+        padding:6px 0;border-top:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
+      .pp-candidates .pp-line:first-child{padding-top:0;border-top:none}
       .pp-page details > summary{cursor:pointer}
     `
 
     /**
-     * 侧栏提示点与面板里的「待你确认」来自同一次读取：共享一个极小的状态。
-     * 面板没打开时不会轮询，提示点停留在最后一次读到的结果。
+     * 「有没有东西在等用户」的共享状态：侧栏提示点与工作区下拉都读它。
+     *
+     * 它不能只靠面板详情来喂 —— 面板没打开时根本没有轮询，提示点会停在旧值。
+     * 所以侧栏图标（它一直挂载）起一个全局扫描：把每个工作区的项目列表读一遍，
+     * 只看每行的 `waiting` 标记（宿主算好的「裁决非空」）。
      */
-    const attention = { value: false, listeners: new Set() }
+    const waitingStore = { any: false, byPath: {}, listeners: new Set() }
 
-    function setAttention(next) {
-      if (attention.value === next) return
-      attention.value = next
-      attention.listeners.forEach(function (listener) {
+    function sameWaiting(left, right) {
+      const keys = Object.keys(left)
+      if (keys.length !== Object.keys(right).length) return false
+      return keys.every(function (key) {
+        return left[key] === right[key]
+      })
+    }
+
+    function anyWaiting(byPath) {
+      return Object.keys(byPath).some(function (path) {
+        return byPath[path] === true
+      })
+    }
+
+    function publishWaiting(byPath) {
+      const any = anyWaiting(byPath)
+      if (waitingStore.any === any && sameWaiting(waitingStore.byPath, byPath)) return
+      waitingStore.any = any
+      waitingStore.byPath = byPath
+      waitingStore.listeners.forEach(function (listener) {
         listener()
       })
     }
 
-    function useAttention() {
-      const [value, setValue] = React.useState(attention.value)
+    function useWaiting() {
+      const [snapshot, setSnapshot] = React.useState({
+        any: waitingStore.any,
+        byPath: waitingStore.byPath,
+      })
       React.useEffect(function () {
         const listener = function () {
-          setValue(attention.value)
+          setSnapshot({ any: waitingStore.any, byPath: waitingStore.byPath })
         }
-        attention.listeners.add(listener)
+        waitingStore.listeners.add(listener)
         listener()
         return function () {
-          attention.listeners.delete(listener)
+          waitingStore.listeners.delete(listener)
         }
       }, [])
-      return value
+      return snapshot
+    }
+
+    /** 宿主没给 useWorkspaces 时的兜底：把它当「没有工作区」。 */
+    function useEmptyWorkspaces(selector) {
+      return selector({ items: [] })
+    }
+
+    /** 一个工作区的项目列表里，有没有行在等用户（宿主已经在行上算了 waiting）。 */
+    function hasWaiting(payload) {
+      const items = (payload && payload.projects) || []
+      return items.some(function (item) {
+        return item && item.ok === true && item.waiting === true
+      })
+    }
+
+    /** 要扫描哪些工作区：按路径去重、去掉空值。 */
+    function scanPlan(workspaces) {
+      const paths = (workspaces || []).map(function (item) {
+        return item && item.path
+      })
+      return paths.filter(function (path, index, all) {
+        return typeof path === 'string' && path !== '' && all.indexOf(path) === index
+      })
+    }
+
+    /**
+     * 全局扫描：每 WORKSPACE_POLL_MS 把每个工作区读一遍，维护「哪些工作区在等用户」。
+     * 某个工作区读失败时保留上一次的判断 —— 一次网络抖动不该把提示点闪掉。
+     */
+    function startWaitingWatch(workspaces) {
+      const paths = scanPlan(workspaces)
+      let stopped = false
+      let running = false
+
+      function scan() {
+        if (running || stopped) return
+        running = true
+        const next = Object.assign({}, waitingStore.byPath)
+        const step = function (index) {
+          if (stopped) {
+            running = false
+            return
+          }
+          if (index >= paths.length) {
+            running = false
+            publishWaiting(next)
+            return
+          }
+          const path = paths[index]
+          requestJson(API + '/projects?workspace=' + encodeURIComponent(path), {
+            headers: { accept: 'application/json' },
+          })
+            .then(function (payload) {
+              next[path] = hasWaiting(payload)
+            })
+            .catch(function () {
+              // 读不到就保留上一次的判断，不把点灭掉。
+            })
+            .then(function () {
+              step(index + 1)
+            })
+        }
+        step(0)
+      }
+
+      scan()
+      const timer = setInterval(scan, WORKSPACE_POLL_MS)
+      function onFocus() {
+        scan()
+      }
+      window.addEventListener('focus', onFocus)
+      return function () {
+        stopped = true
+        clearInterval(timer)
+        window.removeEventListener('focus', onFocus)
+      }
+    }
+
+    /** 面板读完当前项目后，把这一个工作区的结论立刻告诉提示点，不必等下一轮扫描。 */
+    function reportWaiting(path, waiting) {
+      if (typeof path !== 'string' || path === '') return
+      if (waitingStore.byPath[path] === waiting) return
+      const next = Object.assign({}, waitingStore.byPath)
+      next[path] = waiting
+      publishWaiting(next)
     }
 
     /**
@@ -410,7 +525,7 @@ window.__ModuleLoader__.load({
       if (many) {
         return h(
           'div',
-          null,
+          { className: 'pp-candidates' },
           spec.candidates.map(function (item) {
             return h(
               'div',
@@ -623,6 +738,10 @@ window.__ModuleLoader__.load({
             },
           },
           h('span', { className: 'pp-select-label' }, current ? current.title || current.path : '选择工作区'),
+          // 当前工作区有东西在等：下拉按钮上先给一个点。
+          props.waitingByPath && props.waitingByPath[props.chosen]
+            ? h('span', { className: 'pp-ws-dot', title: '这个工作区有项目在等用户' })
+            : null,
           h('span', { className: 'pp-caret', 'aria-hidden': true }),
         ),
         open
@@ -647,6 +766,10 @@ window.__ModuleLoader__.load({
                   },
                   item.title || item.path,
                   h('span', { className: 'pp-menu-path' }, item.path),
+                  // 每个工作区各有一个点：用户不必挨个点开才知道是哪个在等。
+                  props.waitingByPath && props.waitingByPath[item.path]
+                    ? h('span', { className: 'pp-ws-dot', title: '这个工作区有项目在等用户' })
+                    : null,
                 )
               }),
             )
@@ -665,6 +788,8 @@ window.__ModuleLoader__.load({
       const [projects, setProjects] = React.useState({ status: 'idle' })
       const [selected, setSelected] = React.useState(null)
       const [detail, setDetail] = React.useState({ status: 'idle' })
+      // 哪些工作区有项目在等用户：给工作区下拉画点，也是侧栏提示点的来源。
+      const waiting = useWaiting()
 
       const [gateMode, setGateMode] = React.useState('idle')
       const [gateReason, setGateReason] = React.useState('')
@@ -781,19 +906,16 @@ window.__ModuleLoader__.load({
         [chosen, selected, tick],
       )
 
-      // 侧栏提示点：判据与面板里的裁决卡完全一致，而且必须属于当前选中的项目。
+      // 面板读到的最新结论直接喂给提示点：不必等下一轮全局扫描。
       React.useEffect(
         function () {
-          if (detail.status === 'error') {
-            setAttention(false)
-            return
-          }
+          if (chosen === null) return
           if (detail.status !== 'ready') return
-          // 手里还是上一个项目的旧详情：先别动提示点，等新详情到了再说。
+          // 手里还是上一个项目的旧详情：先别动，等新详情到了再说。
           if (!detailBelongsTo(detail.payload, selected)) return
-          setAttention(waitingIn(detail.payload))
+          reportWaiting(chosen, waitingIn(detail.payload))
         },
-        [detail, selected],
+        [chosen, selected, detail],
       )
 
       // 换项目时清掉上一个项目的裁决草稿与结果，并让还在路上的提交作废。
@@ -913,6 +1035,7 @@ window.__ModuleLoader__.load({
                   h(WorkspacePicker, {
                     workspaces: workspaces,
                     chosen: chosen,
+                    waitingByPath: waiting.byPath,
                     onPick: function (path) {
                       setChosen(path)
                       setSelected(null)
@@ -1014,8 +1137,23 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function PanelIcon() {
-      const waiting = useAttention()
+    function PanelIcon(props) {
+      // 侧栏图标一直在：全局扫描挂在它身上，提示点不必等用户打开面板。
+      const useWorkspaces = (props && props.useWorkspaces) || useEmptyWorkspaces
+      const workspaces = useWorkspaces(function (snapshot) {
+        return snapshot.items
+      })
+      const waiting = useWaiting()
+      const watchKey = scanPlan(workspaces).join('\n')
+
+      React.useEffect(
+        function () {
+          if (watchKey === '') return undefined
+          return startWaitingWatch(workspaces)
+        },
+        [watchKey],
+      )
+
       return h(
         'span',
         { style: { position: 'relative', display: 'block' } },
@@ -1038,6 +1176,9 @@ window.__ModuleLoader__.load({
         gateSpec: gateSpec,
         gateText: gateText,
         waitingIn: waitingIn,
+        hasWaiting: hasWaiting,
+        scanPlan: scanPlan,
+        anyWaiting: anyWaiting,
       }
     }
 
