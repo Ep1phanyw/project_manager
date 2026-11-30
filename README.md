@@ -222,7 +222,7 @@
 | `lib/capabilities.js`、`lib/doctor.js` | 能力探测与自检 |
 | `skills/` | 随包分发的三个上游技能 |
 | `docs/adr/`、`docs/agents/`、`docs/state-files.md` | 决定记录、仓库约定、状态文件格式 |
-| `test/` | 412 条测试，一个 `node test/run.js` 跑完 |
+| `test/` | 455 条测试，一个 `node test/run.js` 跑完 |
 | `.github/workflows/ci.yml` | Node 22 与 24 上的三项检查 |
 
 </details>

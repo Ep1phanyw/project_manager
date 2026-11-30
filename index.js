@@ -207,7 +207,7 @@ export function apply(ctx, config) {
 }
 
 /**
- * 两个工具的接线是一样的：解析会话工作区 → 交给状态机 → 失败就抛错。
+ * 七个工具的接线是一样的：解析会话工作区 → 交给状态机 → 失败就抛错。
  * 抛错而不是返回 ok:false，是为了让护栏落在工具返回值上：模型看到的是一次失败。
  */
 function registerTool(ctx, stateFor, { name, description, parameters, run }) {
