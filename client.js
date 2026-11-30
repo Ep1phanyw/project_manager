@@ -18,6 +18,8 @@ window.__ModuleLoader__.load({
     const NS = 'projectPanel'
     const API = '/manager-panel'
     const POLL_MS = 2000
+    /** 提交裁决的等待上限：卡住的请求不能让按钮永远按不动。 */
+    const SUBMIT_TIMEOUT_MS = 15000
 
     const CSS = `
       .pp-page{height:100%;overflow-y:auto;box-sizing:border-box;padding:28px 32px 48px;
@@ -100,7 +102,7 @@ window.__ModuleLoader__.load({
       .pp-dot{position:absolute;top:-2px;right:-3px;width:6px;height:6px;border-radius:50%;
         background:var(--dsw-alias-brand-primary,#4d6bfe);
         box-shadow:0 0 0 2px var(--dsw-alias-bg-base,transparent)}
-      details > summary{cursor:pointer}
+      .pp-page details > summary{cursor:pointer}
     `
 
     /**
@@ -309,6 +311,31 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ── 纯判定：进的是宿主给的数据，出的是能直接断言的东西 ────────────
+    // 这几条不碰 React、不碰网络，测试直接喂数据（见 test/client.test.js）。
+
+    /** 一份裁决的身份：换了裁决，上一张卡的结果就不该再显示。 */
+    function decisionKey(decision) {
+      if (!decision) return ''
+      const candidates = (decision.candidates || [])
+        .map(function (item) {
+          return item.partId
+        })
+        .join(',')
+      return [decision.kind || '', decision.partId || '', candidates, decision.problem || ''].join('|')
+    }
+
+    /** 这份详情是不是属于当前选中的项目：切项目时，上一个项目的卡绝不能当成本项目的来画。 */
+    function detailBelongsTo(payload, selected) {
+      if (!payload || payload.ok !== true || !payload.project) return false
+      return selected !== null && selected !== undefined && payload.project.slug === selected
+    }
+
+    /** 侧栏提示点的判据：宿主的裁决非空 —— 阻塞与中断也算在里面。 */
+    function waitingIn(payload) {
+      return payload != null && payload.decision != null && payload.decision.kind !== null
+    }
+
     /** 四种裁决的文案。判定不在浏览器里：宿主算好 decision，这里只翻成话。 */
     const GATE_COPY = {
       'approve-plan': { title: '等你批准计划', yesLabel: '同意，开始执行', noLabel: '打回' },
@@ -344,11 +371,12 @@ window.__ModuleLoader__.load({
     function gateSpec(detail) {
       const decision = detail.decision
       if (!decision) return null
+      const key = decisionKey(decision)
 
       // 状态坏了（例如多个部分同时待确认）：照实说，不给按钮让人点一个错的动作。
       if (decision.kind === null) {
         return decision.problem
-          ? { title: '等你处理', text: decision.problem, evidence: [], only: true }
+          ? { key: key, title: '等你处理', text: decision.problem, evidence: [], only: true }
           : null
       }
 
@@ -361,6 +389,7 @@ window.__ModuleLoader__.load({
           : copy.title
 
       return {
+        key: key,
         title: title,
         text: gateText(decision),
         evidence: decision.evidence || [],
@@ -375,6 +404,9 @@ window.__ModuleLoader__.load({
 
     /** 裁决卡片的按钮：多个候选时逐个点，否则一是一否。 */
     function renderGateActions(spec, gate, many) {
+      // 已经成功、还在等刷新：先别让同一件事被点第二次。
+      const done = gate.result !== null && gate.result.key === spec.key && gate.result.ok === true
+
       if (many) {
         return h(
           'div',
@@ -391,9 +423,9 @@ window.__ModuleLoader__.load({
                 {
                   type: 'button',
                   className: 'pp-btn pp-btn-primary',
-                  disabled: gate.busy || gate.reason.trim() === '',
+                  disabled: gate.busy || done || gate.reason.trim() === '',
                   onClick: function () {
-                    gate.submit({ action: 'resolvePart', partId: item.partId })
+                    gate.submit({ action: 'resolvePart', partId: item.partId }, spec.key)
                   },
                 },
                 '已处理',
@@ -411,12 +443,12 @@ window.__ModuleLoader__.load({
           {
             type: 'button',
             className: 'pp-btn pp-btn-primary',
-            disabled: gate.busy || (spec.yesRequiresReason && gate.reason.trim() === ''),
+            disabled: gate.busy || done || (spec.yesRequiresReason && gate.reason.trim() === ''),
             onClick: function () {
-              gate.submit(spec.yes)
+              gate.submit(spec.yes, spec.key)
             },
           },
-          gate.busy ? '提交中…' : spec.yesLabel,
+          gate.busy ? '提交中…' : done ? '已提交' : spec.yesLabel,
         ),
         // 解除阻塞没有「打回」这个动作，所以这里可能只有一个按钮。
         spec.no
@@ -425,7 +457,7 @@ window.__ModuleLoader__.load({
               {
                 type: 'button',
                 className: 'pp-btn',
-                disabled: gate.busy,
+                disabled: gate.busy || done,
                 onClick: function () {
                   gate.setMode('reject')
                 },
@@ -444,6 +476,9 @@ window.__ModuleLoader__.load({
       const many = spec.candidates !== null && spec.candidates.length > 1
       // 多个候选时也要理由：每个「已处理」都得说一句怎么处理的。
       const needsReason = rejecting || spec.yesRequiresReason === true || many
+      // 成功/失败的回执只属于提交时那一份裁决：换了裁决就别把旧话挂在新的卡上。
+      const result = gate.result !== null && gate.result.key === spec.key ? gate.result : null
+      const done = result !== null && result.ok === true
 
       // 状态自相矛盾时只把话说清楚，不给按钮。
       if (spec.only === true) {
@@ -486,12 +521,12 @@ window.__ModuleLoader__.load({
                       {
                         type: 'button',
                         className: rejecting ? 'pp-btn pp-btn-danger' : 'pp-btn pp-btn-primary',
-                        disabled: gate.busy || gate.reason.trim() === '',
+                        disabled: gate.busy || done || gate.reason.trim() === '',
                         onClick: function () {
-                          gate.submit(rejecting ? spec.no : spec.yes)
+                          gate.submit(rejecting ? spec.no : spec.yes, spec.key)
                         },
                       },
-                      rejecting ? '提交打回' : spec.yesLabel,
+                      gate.busy ? '提交中…' : rejecting ? '提交打回' : done ? '已提交' : spec.yesLabel,
                     ),
                     h(
                       'button',
@@ -508,11 +543,11 @@ window.__ModuleLoader__.load({
                   ),
             )
           : renderGateActions(spec, gate, many),
-        gate.result
+        result
           ? h(
               'p',
-              { className: gate.result.ok ? 'pp-result' : 'pp-result pp-problem' },
-              gate.result.ok ? gate.result.text : gate.result.problem,
+              { className: result.ok ? 'pp-result' : 'pp-result pp-problem' },
+              result.ok ? result.text : result.problem,
             )
           : null,
       )
@@ -599,7 +634,7 @@ window.__ModuleLoader__.load({
                 return h(
                   'button',
                   {
-                    key: item.workspaceId,
+                    key: item.path,
                     type: 'button',
                     role: 'option',
                     'aria-selected': active,
@@ -635,6 +670,17 @@ window.__ModuleLoader__.load({
       const [gateReason, setGateReason] = React.useState('')
       const [gateBusy, setGateBusy] = React.useState(false)
       const [gateResult, setGateResult] = React.useState(null)
+
+      // 「这次提交是替哪个项目发的」：回来的结果只认当时那个项目。
+      const selectionKey = chosen === null || selected === null ? '' : chosen + '\u0000' + selected
+      const selectionRef = React.useRef(selectionKey)
+      const submitToken = React.useRef(0)
+      React.useEffect(
+        function () {
+          selectionRef.current = selectionKey
+        },
+        [selectionKey],
+      )
 
       const refreshNow = React.useCallback(function () {
         setTick(function (value) {
@@ -705,7 +751,10 @@ window.__ModuleLoader__.load({
       React.useEffect(
         function () {
           if (chosen === null || selected === null) {
-            setDetail({ status: 'idle' })
+            // 每 2 秒都造一个新对象会让整页白白重渲染一次：只在真需要时换。
+            setDetail(function (current) {
+              return current.status === 'idle' ? current : { status: 'idle' }
+            })
             return undefined
           }
           let alive = true
@@ -732,36 +781,56 @@ window.__ModuleLoader__.load({
         [chosen, selected, tick],
       )
 
-      // 侧栏提示点：与面板内「待你确认」判据完全一致，来自同一次读取。
+      // 侧栏提示点：判据与面板里的裁决卡完全一致，而且必须属于当前选中的项目。
       React.useEffect(
         function () {
-          if (detail.status !== 'ready' || !detail.payload || detail.payload.ok !== true) return
-          const payload = detail.payload
-          // 「需要用户」只有一个判据：宿主的裁决非空 —— 阻塞与中断也算在里面。
-          const waiting = payload.decision != null && payload.decision.kind !== null
-          setAttention(waiting === true)
+          if (detail.status === 'error') {
+            setAttention(false)
+            return
+          }
+          if (detail.status !== 'ready') return
+          // 手里还是上一个项目的旧详情：先别动提示点，等新详情到了再说。
+          if (!detailBelongsTo(detail.payload, selected)) return
+          setAttention(waitingIn(detail.payload))
         },
-        [detail],
+        [detail, selected],
       )
 
-      // 换项目时清掉上一个项目的裁决草稿与结果。
+      // 换项目时清掉上一个项目的裁决草稿与结果，并让还在路上的提交作废。
       React.useEffect(
         function () {
+          submitToken.current += 1
           setGateMode('idle')
           setGateReason('')
           setGateResult(null)
+          setGateBusy(false)
         },
         [chosen, selected],
       )
 
       const submit = React.useCallback(
-        function (action) {
+        function (action, key) {
           if (chosen === null || selected === null) return
+          const target = selectionKey
+          const token = ++submitToken.current
+          // 只有「还是同一个项目、还是这一次提交」时，回来的结果才算数。
+          const mine = function () {
+            return token === submitToken.current && selectionRef.current === target
+          }
           setGateBusy(true)
           setGateResult(null)
+
+          const controller = typeof AbortController === 'function' ? new AbortController() : null
+          const timer = controller
+            ? setTimeout(function () {
+                controller.abort()
+              }, SUBMIT_TIMEOUT_MS)
+            : null
+
           requestJson(API + '/gate', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
+            signal: controller ? controller.signal : undefined,
             body: JSON.stringify({
               workspace: chosen,
               name: selected,
@@ -772,22 +841,37 @@ window.__ModuleLoader__.load({
             }),
           })
             .then(function (payload) {
+              if (timer !== null) clearTimeout(timer)
+              if (!mine()) return
               setGateBusy(false)
               if (payload && payload.ok === true) {
                 setGateMode('idle')
                 setGateReason('')
-                setGateResult({ ok: true, text: payload.text || '已提交' })
+                setGateResult({ ok: true, key: key, text: payload.text || '已提交' })
                 refreshNow()
               } else {
-                setGateResult({ ok: false, problem: (payload && payload.problem) || '提交失败' })
+                setGateResult({
+                  ok: false,
+                  key: key,
+                  problem: (payload && payload.problem) || '提交失败',
+                })
               }
             })
             .catch(function (error) {
+              if (timer !== null) clearTimeout(timer)
+              if (!mine()) return
               setGateBusy(false)
-              setGateResult({ ok: false, problem: messageOf(error) })
+              const timedOut = error && error.name === 'AbortError'
+              setGateResult({
+                ok: false,
+                key: key,
+                problem: timedOut
+                  ? '提交超时（' + Math.round(SUBMIT_TIMEOUT_MS / 1000) + ' 秒）：宿主没回应，刷新看看它记下没有'
+                  : messageOf(error),
+              })
             })
         },
-        [chosen, selected, gateReason, refreshNow],
+        [chosen, selected, gateReason, refreshNow, selectionKey],
       )
 
       const current = workspaces.find(function (item) {
@@ -916,14 +1000,17 @@ window.__ModuleLoader__.load({
                   h('p', { className: 'pp-problem' }, context.detail.payload.problem || '读取失败：返回结果读不懂'),
                   h('button', { type: 'button', className: 'pp-btn', onClick: context.onRetry }, '重试'),
                 )
-              : h(
-                  'div',
-                  { className: 'pp-detail' },
-                  context.detail.stale
-                    ? h('p', { className: 'pp-warn' }, '最近一次刷新失败，显示的是上一次读到的内容（可能已过期）')
-                    : null,
-                  renderDetail(context.detail.payload, context.gate),
-                ),
+              // 手里还是上一个项目的详情：宁可不画，也不能让用户对着 A 的卡点掉 B 的动作。
+              : !detailBelongsTo(context.detail.payload, context.selected)
+                ? h('div', { className: 'pp-detail' }, h('p', { className: 'pp-quiet' }, '正在读取详情…'))
+                : h(
+                    'div',
+                    { className: 'pp-detail' },
+                    context.detail.stale
+                      ? h('p', { className: 'pp-warn' }, '最近一次刷新失败，显示的是上一次读到的内容（可能已过期）')
+                      : null,
+                    renderDetail(context.detail.payload, context.gate),
+                  ),
       )
     }
 
@@ -941,6 +1028,17 @@ window.__ModuleLoader__.load({
         ),
         waiting ? h('span', { className: 'pp-dot', 'aria-hidden': true }) : null,
       )
+    }
+
+    // 测试钩子：只有测试会先摆好这个全局；生产里它不存在，等于没有。
+    if (globalThis.__PROJECT_PANEL_HOOKS__) {
+      globalThis.__PROJECT_PANEL_HOOKS__.pure = {
+        decisionKey: decisionKey,
+        detailBelongsTo: detailBelongsTo,
+        gateSpec: gateSpec,
+        gateText: gateText,
+        waitingIn: waitingIn,
+      }
     }
 
     return {

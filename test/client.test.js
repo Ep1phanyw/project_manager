@@ -1,0 +1,185 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+/**
+ * 浏览器半的第一批测试。
+ *
+ * client.js 不是 ESM 模块：它是 `window.__ModuleLoader__.load({ factory })` 形态、
+ * 由 DSH 的模块加载器在浏览器里执行。所以这里先摆一个假的 window 与一个假 React，
+ * 再把里头那几条**纯判定**取出来直接喂数据 —— 不碰 DOM、不碰网络。
+ *
+ * 只有测试会先摆好 `__PROJECT_PANEL_HOOKS__`；生产里那个全局不存在，钩子等于没有。
+ */
+const captured = { definition: null }
+
+globalThis.window = {
+  __ModuleLoader__: {
+    load(definition) {
+      captured.definition = definition
+    },
+  },
+}
+globalThis.document = { addEventListener() {}, removeEventListener() {} }
+globalThis.__PROJECT_PANEL_HOOKS__ = {}
+
+await import('../client.js')
+
+// 假 React：这里只跑工厂函数，不渲染任何组件（组件只在浏览器里被调用）。
+const react = {
+  createElement() {
+    return null
+  },
+  useState(initial) {
+    return [initial, function () {}]
+  },
+  useEffect() {},
+  useRef(value) {
+    return { current: value }
+  },
+  useCallback(fn) {
+    return fn
+  },
+}
+
+captured.definition.factory(function require(name) {
+  if (name === 'react') return react
+  throw new Error(`测试没有提供模块：${name}`)
+})
+
+const plugin = captured.definition.factory(function require(name) {
+  if (name === 'react') return react
+  throw new Error(`测试没有提供模块：${name}`)
+})
+
+const pure = globalThis.__PROJECT_PANEL_HOOKS__.pure
+
+test('浏览器半能取到纯判定（钩子装上了）', () => {
+  assert.ok(pure, 'client.js 应该把纯判定挂到测试钩子上')
+  assert.equal(typeof pure.gateSpec, 'function')
+  assert.ok(captured.definition, '模块还是照常注册给别人用')
+  assert.deepEqual(plugin.inject, ['slots', 'locale'])
+  assert.equal(typeof plugin.apply, 'function')
+})
+
+// ── 详情属于谁 ────────────────────────────────────────────
+
+test('切项目之后，上一个项目的详情不算「本项目的」', () => {
+  const payload = { ok: true, project: { slug: '甲' } }
+
+  assert.equal(pure.detailBelongsTo(payload, '甲'), true)
+  assert.equal(pure.detailBelongsTo(payload, '乙'), false)
+  assert.equal(pure.detailBelongsTo(payload, null), false)
+  assert.equal(pure.detailBelongsTo(null, '甲'), false)
+  assert.equal(pure.detailBelongsTo({ ok: false, problem: '读不出来' }, '甲'), false)
+})
+
+// ── 提示点 ────────────────────────────────────────────────
+
+test('侧栏提示点只看「裁决非空」', () => {
+  assert.equal(pure.waitingIn({ decision: { kind: 'approve-plan' } }), true)
+  assert.equal(pure.waitingIn({ decision: { kind: 'unblock' } }), true)
+  assert.equal(pure.waitingIn({ decision: { kind: null, alsoWaiting: 0 } }), false)
+  assert.equal(pure.waitingIn({ decision: { kind: null, problem: '记录坏了' } }), false)
+  assert.equal(pure.waitingIn({ decision: null }), false)
+  assert.equal(pure.waitingIn(null), false)
+})
+
+// ── 裁决的身份 ────────────────────────────────────────────
+
+test('同一份裁决身份相同；换一份（哪怕同类）身份就变', () => {
+  const one = { kind: 'confirm-part', partId: 'P1' }
+  assert.equal(pure.decisionKey(one), pure.decisionKey({ ...one }))
+  assert.notEqual(pure.decisionKey(one), pure.decisionKey({ ...one, partId: 'P2' }))
+  assert.notEqual(pure.decisionKey(one), pure.decisionKey({ ...one, kind: 'unblock' }))
+  assert.notEqual(
+    pure.decisionKey({ kind: 'unblock', candidates: [{ partId: 'P1' }] }),
+    pure.decisionKey({ kind: 'unblock', candidates: [{ partId: 'P1' }, { partId: 'P2' }] }),
+  )
+  assert.equal(pure.decisionKey(null), '')
+})
+
+// ── 裁决卡片 ──────────────────────────────────────────────
+
+test('计划待批准：卡片有同意与打回两个动作，身份能对上', () => {
+  const detail = {
+    decision: {
+      kind: 'approve-plan',
+      partsCount: 3,
+      criteriaCount: 2,
+      actions: { yes: { action: 'approvePlan' }, no: { action: 'rejectPlan', requiresReason: true } },
+    },
+  }
+
+  const spec = pure.gateSpec(detail)
+
+  assert.equal(spec.title, '等你批准计划')
+  assert.match(spec.text, /3 个部分/)
+  assert.match(spec.text, /2 条验收标准/)
+  assert.deepEqual(spec.yes, { action: 'approvePlan' })
+  assert.equal(spec.noLabel, '打回')
+  assert.equal(spec.only, undefined)
+  assert.equal(spec.key, pure.decisionKey(detail.decision))
+})
+
+test('判断型确认：标题带上是哪一部分，打回也带着它', () => {
+  const detail = {
+    decision: {
+      kind: 'confirm-part',
+      partId: 'P2',
+      title: '做登录页',
+      summary: '界面做完了',
+      evidence: ['docs/a.png'],
+      actions: {
+        yes: { action: 'confirmPart', partId: 'P2' },
+        no: { action: 'declinePart', partId: 'P2', requiresReason: true },
+      },
+    },
+  }
+
+  const spec = pure.gateSpec(detail)
+
+  assert.equal(spec.title, '等你确认：P2「做登录页」')
+  assert.equal(spec.text, '界面做完了')
+  assert.deepEqual(spec.evidence, ['docs/a.png'])
+  assert.deepEqual(spec.no, { action: 'declinePart', partId: 'P2', requiresReason: true })
+})
+
+test('解除卡住：没有打回动作，写说明是必填的；多个候选时逐行给', () => {
+  const single = pure.gateSpec({
+    decision: {
+      kind: 'unblock',
+      partId: 'P1',
+      title: '做登录页',
+      candidates: [{ partId: 'P1', title: '做登录页', status: 'blocked', need: '缺 key' }],
+      actions: { yes: { action: 'resolvePart', partId: 'P1', requiresReason: true }, no: null },
+    },
+  })
+  assert.equal(single.no, null, '解除没有打回')
+  assert.equal(single.noLabel, null)
+  assert.equal(single.yesRequiresReason, true)
+
+  const many = pure.gateSpec({
+    decision: {
+      kind: 'unblock',
+      candidates: [
+        { partId: 'P1', title: '甲', status: 'blocked', need: '缺 key' },
+        { partId: 'P2', title: '乙', status: 'interrupted', need: '' },
+      ],
+      actions: { yes: { action: 'resolvePart', requiresReason: true }, no: null },
+    },
+  })
+  assert.equal(many.candidates.length, 2)
+  assert.match(many.text, /一个/)
+})
+
+test('没有裁决，或状态自相矛盾时：不给按钮', () => {
+  assert.equal(pure.gateSpec({ decision: { kind: null, alsoWaiting: 0 } }), null)
+  assert.equal(pure.gateSpec({ decision: null }), null)
+
+  const broken = pure.gateSpec({
+    decision: { kind: null, problem: '记录里同时有多个部分在等确认（P1、P2）' },
+  })
+  assert.equal(broken.only, true)
+  assert.match(broken.text, /多个部分在等确认/)
+  assert.equal(broken.yes, undefined)
+})
