@@ -3,43 +3,17 @@
  *
  * 一个 `node test/run.js` 就够了 —— 不再串十个进程，
  * 也不需要 `node --test`（它会为每个文件 spawn 一个子进程）。
+ *
+ * 文件在这里**自动收录**：漏加一行 import 就静默不跑，是这类测试最常见的一种失效，
+ * 所以按目录扫、按名字排序。新增测试文件不必记得改这里。
  */
 
-import './acceptance-checks.test.js'
-import './coverage.test.js'
-import './retry-feedback.test.js'
-import './final-acceptance.test.js'
-import './migration.test.js'
-import './in-flight.test.js'
-import './parallel.test.js'
-import './parallel-safety.test.js'
-import './capabilities.test.js'
-import './scheduler.test.js'
-import './checks.test.js'
-import './record-writer.test.js'
-import './contract.test.js'
-import './fingerprint.test.js'
-import './hardening.test.js'
-import './criteria-approval.test.js'
-import './registration.test.js'
-import './project-state.test.js'
-import './plan.test.js'
-import './approval.test.js'
-import './records.test.js'
-import './dispatch.test.js'
-import './verify.test.js'
-import './blocked.test.js'
-import './confirm.test.js'
-import './progress.test.js'
-import './skills.test.js'
-import './workspace.test.js'
-import './project-reader.test.js'
-import './panel-routes.test.js'
-import './panel-data.test.js'
-import './regressions.test.js'
-import './scale.test.js'
-import './config.test.js'
-import './stray.test.js'
-import './exec.test.js'
-import './verify-command.test.js'
-import './doctor.test.js'
+import { readdirSync } from 'node:fs'
+
+const files = readdirSync(new URL('.', import.meta.url))
+  .filter((name) => name.endsWith('.test.js'))
+  .sort()
+
+for (const name of files) {
+  await import(new URL(name, import.meta.url).href)
+}

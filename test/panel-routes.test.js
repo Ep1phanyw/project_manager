@@ -46,6 +46,31 @@ test('相对路径被拒 —— 只接受工作区绝对路径', async () => {
   assert.match(body.problem, /绝对路径/)
 })
 
+test('列表行与详情都带宿主算好的文案与裁决，不再自带 pending / final', async () => {
+  const { dir, cleanup } = temp()
+  try {
+    const slug = makeProject(dir, 'demo')
+    const api = createPanelApi()
+
+    const list = await call(api, `${PANEL_PREFIX}/projects?workspace=${encodeURIComponent(dir)}`)
+    assert.equal(list.status, 200)
+    assert.equal(list.body.projects[0].phaseLabel, '规划')
+
+    const detail = await call(
+      api,
+      `${PANEL_PREFIX}/project?workspace=${encodeURIComponent(dir)}&name=${encodeURIComponent(slug)}`,
+    )
+    assert.equal(detail.status, 200)
+    assert.deepEqual(detail.body.decision, { kind: null, alsoWaiting: 0 })
+    assert.deepEqual(detail.body.acceptanceStage, { state: 'none' })
+    // 这两样是旧的第二份推导，删掉之后不该再从线上回魂。
+    assert.equal(detail.body.pending, undefined)
+    assert.equal(detail.body.final, undefined)
+  } finally {
+    cleanup()
+  }
+})
+
 test('给定工作区路径返回该工作区的项目列表', async () => {
   const { dir, cleanup } = temp()
   try {
@@ -161,6 +186,10 @@ function fakeState(overrides = {}) {
         calls.push(['acceptProject', input])
         return overrides.accept ?? { ok: true }
       },
+      resolvePart: (input) => {
+        calls.push(['resolvePart', input])
+        return overrides.resolvePart ?? { ok: true, part: { id: input?.part ?? 'P1' } }
+      },
     }),
   })
   return { api, calls }
@@ -169,16 +198,16 @@ function fakeState(overrides = {}) {
 test('确认、收尾验收、打回走同一个裁决入口，身份仍是用户', async () => {
   const { api, calls } = fakeState()
 
-  const confirm = await gate(api, { body: { workspace: WORKSPACE, name: 'demo', gate: 'confirm' } })
+  const confirm = await gate(api, { body: { workspace: WORKSPACE, name: 'demo', gate: 'confirmPart' } })
   assert.equal(confirm.status, 200)
   assert.match(confirm.body.text, /P1/)
 
-  const accept = await gate(api, { body: { workspace: WORKSPACE, name: 'demo', gate: 'accept' } })
+  const accept = await gate(api, { body: { workspace: WORKSPACE, name: 'demo', gate: 'acceptProject' } })
   assert.equal(accept.status, 200)
   assert.match(accept.body.text, /完成/)
 
   const decline = await gate(api, {
-    body: { workspace: WORKSPACE, name: 'demo', gate: 'decline', reason: '不行' },
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'declinePart', reason: '不行' },
   })
   assert.equal(decline.status, 200)
   assert.match(decline.body.text, /P1/)
@@ -191,43 +220,43 @@ test('确认、收尾验收、打回走同一个裁决入口，身份仍是用�
   assert.equal(calls[2][1].reason, '不行')
 })
 
-test('打回在部分不成立时落到收尾验收；两边都不成立就透传部分的原因', async () => {
-  const fallback = fakeState({
-    declinePart: { ok: false, problem: '没有待确认的部分' },
-    declineAcceptance: { ok: true },
-  })
-  const { body } = await gate(fallback.api, {
-    body: { workspace: WORKSPACE, name: 'demo', gate: 'decline', reason: '重做' },
-  })
-  assert.match(body.text, /收尾验收/)
+test('路由只转发裁决给出的动作名：解除阻塞可指名部分，未知动作一律拒', async () => {
+  // 「先部分、后收尾」那条回退不再在这里 —— 它住在 lib/decision.js 里，
+  // 由裁决的 actions 给出（见 test/decision.test.js）。路由只转发。
+  const { api, calls } = fakeState()
 
-  const both = fakeState({
-    declinePart: { ok: false, problem: '没有待确认的部分' },
-    declineAcceptance: { ok: false, problem: '收尾验收也没在等你' },
+  const resolved = await gate(api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'resolvePart', part: 'P2', reason: '修好了' },
   })
-  const failed = await gate(both.api, {
-    body: { workspace: WORKSPACE, name: 'demo', gate: 'decline', reason: '重做' },
+  assert.equal(resolved.status, 200)
+  assert.deepEqual(calls.at(-1), [
+    'resolvePart',
+    { by: 'user', project: 'demo', reason: '修好了', part: 'P2' },
+  ])
+
+  const unknown = await gate(api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'decline' },
   })
-  assert.equal(failed.body.ok, false)
-  assert.equal(failed.body.problem, '没有待确认的部分')
+  assert.equal(unknown.status, 400)
+  assert.match(unknown.body.problem, /decline/)
 })
 
 test('桌面端没有 Origin（file:// 承载）时放行，因为跨站页面不会省略它', async () => {
   const { api, calls } = fakeState()
   const { status, body } = await gate(api, {
     origin: null,
-    body: { workspace: WORKSPACE, name: 'demo', gate: 'approve' },
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'approvePlan' },
   })
   assert.equal(status, 200)
   assert.equal(body.ok, true)
-  assert.deepEqual(calls, [['approvePlan', { by: 'user', project: 'demo' }]])
+  assert.deepEqual(calls, [['approvePlan', { by: 'user', project: 'demo', reason: '' }]])
 })
 
 test('Origin 为 null 同样放行 —— 桌面端 fetch 实际带的就是 null', async () => {
   const { api } = fakeState()
   const { status } = await gate(api, {
     origin: 'null',
-    body: { workspace: WORKSPACE, name: 'demo', gate: 'approve' },
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'approvePlan' },
   })
   assert.equal(status, 200)
 })
@@ -237,7 +266,7 @@ test('Origin 与 Host 不一致时被拒，跨源页面发不进来', async () =
   const { status } = await gate(api, {
     origin: 'http://evil.example',
     host: '127.0.0.1:56695',
-    body: { workspace: WORKSPACE, name: 'demo', gate: 'approve' },
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'approvePlan' },
   })
   assert.equal(status, 403)
   assert.deepEqual(calls, [])
@@ -246,18 +275,18 @@ test('Origin 与 Host 不一致时被拒，跨源页面发不进来', async () =
 test('同源批准计划：身份固定为用户，项目名原样交给状态机', async () => {
   const { api, calls } = fakeState()
   const { status, body } = await gate(api, {
-    body: { workspace: WORKSPACE, name: '面板演示', gate: 'approve' },
+    body: { workspace: WORKSPACE, name: '面板演示', gate: 'approvePlan' },
   })
 
   assert.equal(status, 200)
   assert.equal(body.ok, true)
-  assert.deepEqual(calls, [['approvePlan', { by: 'user', project: '面板演示' }]])
+  assert.deepEqual(calls, [['approvePlan', { by: 'user', project: '面板演示', reason: '' }]])
 })
 
 test('同源打回：理由原样交给状态机，状态机的拒绝原文透传回来', async () => {
   const { api, calls } = fakeState({ reject: { ok: false, problem: '驳回必须写理由' } })
   const { status, body } = await gate(api, {
-    body: { workspace: WORKSPACE, name: 'demo', gate: 'reject', reason: '   ' },
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'rejectPlan', reason: '   ' },
   })
 
   assert.equal(status, 200)
@@ -276,7 +305,7 @@ test('不认识的裁决与没有接上状态机时都说清楚，而不是假�
 
   const noState = createPanelApi()
   const missing = await gate(noState, {
-    body: { workspace: WORKSPACE, name: 'demo', gate: 'approve' },
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'approvePlan' },
   })
   assert.equal(missing.status, 500)
 })
@@ -285,7 +314,7 @@ test('POST 到别的路径是 404，不是静默成功', async () => {
   const { api } = fakeState()
   const { status } = await gate(api, {
     path: `${PANEL_PREFIX}/projects`,
-    body: { workspace: WORKSPACE, name: 'demo', gate: 'approve' },
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'approvePlan' },
   })
   assert.equal(status, 404)
 })
@@ -315,7 +344,7 @@ test('handler 壳把 POST 正文转给裁决：同源批准成功并回 JSON', a
   const handle = createGateHandler(api)
   const { req, res } = fakeExchange({
     headers: { host: '127.0.0.1:56695', origin: 'http://127.0.0.1:56695', 'content-type': 'application/json' },
-    body: JSON.stringify({ workspace: WORKSPACE, name: 'demo', gate: 'approve' }),
+    body: JSON.stringify({ workspace: WORKSPACE, name: 'demo', gate: 'approvePlan' }),
   })
 
   await handle(req, res)
@@ -323,7 +352,7 @@ test('handler 壳把 POST 正文转给裁决：同源批准成功并回 JSON', a
   assert.equal(res.statusCode, 200)
   assert.deepEqual(JSON.parse(res.body), { ok: true, text: '计划已批准' })
   assert.equal(res.headers['content-type'], 'application/json; charset=utf-8')
-  assert.deepEqual(calls, [['approvePlan', { by: 'user', project: 'demo' }]])
+  assert.deepEqual(calls, [['approvePlan', { by: 'user', project: 'demo', reason: '' }]])
 })
 
 test('handler 壳：GET 回 405，跨源写回 403，正文非 JSON 回 400', async () => {
@@ -337,7 +366,7 @@ test('handler 壳：GET 回 405，跨源写回 403，正文非 JSON 回 400', as
 
   const crossOrigin = fakeExchange({
     headers: { host: '127.0.0.1:56695', origin: 'http://evil.example' },
-    body: JSON.stringify({ workspace: WORKSPACE, name: 'demo', gate: 'approve' }),
+    body: JSON.stringify({ workspace: WORKSPACE, name: 'demo', gate: 'approvePlan' }),
   })
   await handle(crossOrigin.req, crossOrigin.res)
   assert.equal(crossOrigin.res.statusCode, 403)

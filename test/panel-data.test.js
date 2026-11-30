@@ -6,9 +6,13 @@ import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked, judged } from './fixtures.js'
 
-function approvedProject() {
+function approvedProject(report = null) {
   const store = memoryStore()
-  const state = createProjectState({ store, runCommand: () => ({ code: 0, output: 'ok' }) })
+  const state = createProjectState({
+    store,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => ({ ok: true, report }),
+  })
   state.startProject({ name: 'demo', goal: '把登录流程做出来', acceptance: checked(['能登录']) })
   state.submitPlan({
     parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }],
@@ -45,76 +49,60 @@ test('详情把头部、标准、部分与审批翻成面板要的形状', () =>
   assert.equal(detail.approvals.length, 1)
   assert.equal(detail.approvals[0].kind, 'approved')
   assert.equal(detail.approvals[0].kindLabel, '批准')
-  assert.deepEqual(detail.pending, [])
-  assert.deepEqual(detail.final, { state: 'none' })
+  // 裁决与收尾进度由状态机算好：面板只让它过去，不自己推导。
+  assert.deepEqual(detail.decision, { kind: null, alsoWaiting: 0 })
+  assert.deepEqual(detail.acceptanceStage, { state: 'none' })
 })
 
-test('待确认的部分出现在「待你确认」，带摘要与证据原文', () => {
-  const { project } = approvedProject()
+test('待确认的部分出现在裁决里，带摘要与证据原文', async () => {
+  const { state } = approvedProject({
+    status: 'needs-user-verification',
+    summary: '界面做完了，请看眼',
+    evidence: ['截图见 docs/a.png', '第二行'],
+  })
 
-  const detail = projectDetail({
-    ...project,
-    partStatus: { P1: 'needs-user-verification' },
-    records: [
-      {
-        partId: 'P1',
-        status: 'needs-user-verification',
-        summary: '界面做完了，请看眼',
-        evidence: ['截图见 docs/a.png', '第二行'],
-      },
+  await state.dispatchNext({})
+  const { project } = state.status()
+
+  const detail = projectDetail(project)
+
+  assert.deepEqual(
+    [
+      detail.decision.kind,
+      detail.decision.partId,
+      detail.decision.title,
+      detail.decision.summary,
+      detail.decision.evidence,
     ],
+    ['confirm-part', 'P1', '做登录页', '界面做完了，请看眼', ['截图见 docs/a.png', '第二行']],
+  )
+  assert.deepEqual(detail.decision.actions.yes, { action: 'confirmPart', partId: 'P1' })
+  assert.deepEqual(detail.decision.actions.no, {
+    action: 'declinePart',
+    partId: 'P1',
+    requiresReason: true,
   })
-
-  assert.deepEqual(detail.pending, [
-    {
-      kind: 'part',
-      partId: 'P1',
-      title: '做登录页',
-      summary: '界面做完了，请看眼',
-      evidence: ['截图见 docs/a.png', '第二行'],
-    },
-  ])
 })
 
-test('收尾验收的四态：未到、待跑、等确认、被打回、已完成', () => {
+test('收尾验收的五种进度由状态机算好，面板原样带出去', () => {
   const { project } = approvedProject()
 
-  assert.deepEqual(projectDetail({ ...project, allPartsVerified: false }).final, { state: 'none' })
-
-  assert.deepEqual(
-    projectDetail({ ...project, allPartsVerified: true, acceptancePending: false }).final,
+  const stages = [
+    { state: 'none' },
     { state: 'needs-run' },
-  )
-
-  const pending = projectDetail({
-    ...project,
-    allPartsVerified: true,
-    acceptancePending: true,
-    acceptanceRun: [{ status: 'needs-user-verification', summary: '整体跑过了', evidence: ['node test/run.js 通过'] }],
-  })
-  assert.deepEqual(pending.final, {
-    state: 'pending-confirmation',
-    summary: '整体跑过了',
-    evidence: ['node test/run.js 通过'],
-  })
-  assert.deepEqual(
-    pending.pending.map((item) => [item.kind, item.title]),
-    [['acceptance', '收尾验收']],
-  )
-
-  assert.deepEqual(
-    projectDetail({
-      ...project,
-      allPartsVerified: true,
-      acceptanceRun: [{ status: 'returned', reason: '整体检查没过' }],
-    }).final,
+    { state: 'pending-confirmation', summary: '整体跑过了', evidence: ['node test/run.js 通过'] },
     { state: 'returned', reason: '整体检查没过' },
-  )
+    { state: 'done', summary: '整体跑过了', evidence: [] },
+  ]
 
-  assert.deepEqual(
-    projectDetail({ ...project, allDone: true, allPartsVerified: true }).final.state,
-    'done',
-  )
+  for (const stage of stages) {
+    assert.deepEqual(projectDetail({ ...project, acceptanceStage: stage }).acceptanceStage, stage)
+  }
+
+  // 缺字段时给一个安全默认值，而不是把 undefined 送到浏览器。
+  assert.deepEqual(projectDetail({ ...project, acceptanceStage: undefined }).acceptanceStage, {
+    state: 'none',
+  })
 })
 
 test('越界改动、退役编号、读不懂的问题都如实交给面板', () => {

@@ -78,6 +78,46 @@ test('/manager 在还没有项目时给出建项目的流程，而不是一句�
   }
 })
 
+test('/manager decline 只转发裁决给的动作，不自己猜打回谁', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const { tools, commands } = install(workspace.dir)
+    await tools
+      .find((tool) => tool.name === 'manager_start')
+      .execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent: {} })
+    await tools
+      .find((tool) => tool.name === 'manager_plan')
+      .execute({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] }, { agent: {} })
+    await commands[0].handler({ rawInput: 'approve', agent: {} })
+
+    // 手写一条待确认记录：走子对话要平台能力，这里只验命令的转发与留痕。
+    writeFileSync(
+      join(workspace.dir, '.scratch', 'demo', 'parts.md'),
+      [
+        '# 部分记录',
+        '',
+        '## [P1] 第 1 次 · 2026-11-23T06:00:00.000Z',
+        '',
+        '- 状态：needs-user-verification',
+        '',
+        '### 摘要',
+        '',
+        '  看眼',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+
+    const declined = await commands[0].handler({ rawInput: 'decline 不行', agent: {} })
+    assert.equal(declined.kind, 'success', declined.text)
+    assert.match(declined.text, /已打回/)
+
+    assert.match((await commands[0].handler({ rawInput: '', agent: {} })).text, /用户打回/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
 test('/manager approve 走用户路径，批准后阶段变成执行', async () => {
   const workspace = emptyWorkspace()
   try {

@@ -624,20 +624,26 @@ export function apply(ctx, config) {
           }
 
           if (keyword === DECLINE_KEYWORD) {
-            // 部分与收尾验收不会同时待确认，所以一个词够用。
-            const part = state.declinePart({ by: 'user', project: targeted, reason: args })
-            if (part.ok) return { kind: 'success', text: `部分 ${part.part.id} 已打回，会重新派分。` }
-
-            const acceptance = state.declineAcceptance({
-              by: 'user',
-              project: targeted,
-              reason: args,
-            })
-            if (acceptance.ok) {
-              return { kind: 'success', text: '收尾验收已打回，改完再跑一遍验收标准。' }
+            // 打回到「部分」还是「收尾验收」，由状态机的裁决决定：命令只转发，不重写回退。
+            const loaded = state.status(targeted)
+            const no = loaded.ok ? loaded.project.decision?.actions?.no : null
+            if (!no) {
+              return {
+                kind: 'error',
+                text: loaded.ok ? '现在没有等你打回的东西。' : loaded.problem,
+              }
             }
 
-            return { kind: 'error', text: part.problem }
+            const result = state[no.action]({ by: 'user', project: targeted, reason: args })
+            if (!result.ok) return { kind: 'error', text: result.problem }
+
+            return {
+              kind: 'success',
+              text:
+                no.action === 'declineAcceptance'
+                  ? '收尾验收已打回，改完再跑一遍验收标准。'
+                  : `部分 ${result.part.id} 已打回，会重新派分。`,
+            }
           }
 
           if (keyword === RESOLVE_KEYWORD) {

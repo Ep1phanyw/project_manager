@@ -19,15 +19,6 @@ window.__ModuleLoader__.load({
     const API = '/manager-panel'
     const POLL_MS = 2000
 
-    // 阶段文案与宿主半 format.js 同一套说法。
-    const PHASES = {
-      planning: '规划',
-      'awaiting-approval': '待批准',
-      executing: '执行',
-      acceptance: '待收尾验收',
-      abandoned: '已放弃',
-    }
-
     const CSS = `
       .pp-page{height:100%;overflow-y:auto;box-sizing:border-box;padding:28px 32px 48px;
         color:var(--dsw-alias-label-primary,inherit);font:inherit}
@@ -196,27 +187,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function pendingTitle(item) {
-      return item.kind === 'acceptance' ? '收尾验收' : item.partId + '「' + item.title + '」'
-    }
-
-    function renderPending(pending) {
-      return h(
-        'div',
-        null,
-        h('h2', { className: 'pp-section', style: { marginTop: 0 } }, '待你确认'),
-        pending.map(function (item, index) {
-          return h(
-            'div',
-            { key: item.partId + '-' + index, className: 'pp-card' },
-            h('div', { className: 'pp-line' }, h('span', { className: 'pp-name' }, pendingTitle(item))),
-            item.summary ? h('p', { className: 'pp-text' }, item.summary) : null,
-            evidenceLines(item.evidence),
-          )
-        }),
-      )
-    }
-
     function renderCriteria(criteria, retiredCriteria) {
       if (criteria.length === 0) return h('p', { className: 'pp-quiet' }, '还没有验收标准。')
       return h(
@@ -303,12 +273,12 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function renderFinal(final) {
+    function renderAcceptance(stage) {
       const lines = {
         none: '还没到收尾验收：全部部分通过之后才是这一步。',
         'needs-run': '所有部分都验收通过了，但项目还没交付 —— 现在真的跑一遍验收标准（用 manager_accept 记录结果）。',
         'pending-confirmation': '跑过了，结果在等你确认。',
-        returned: '上一轮被打回了' + (final.reason ? '：' + final.reason : '。'),
+        returned: '上一轮被打回了' + (stage.reason ? '：' + stage.reason : '。'),
         done: '已确认 —— 项目完成。',
       }
       return h(
@@ -318,9 +288,9 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'pp-card' },
-          h('p', { className: 'pp-text' }, lines[final.state] || lines.none),
-          final.summary ? h('p', { className: 'pp-text' }, '摘要：' + final.summary) : null,
-          evidenceLines(final.evidence),
+          h('p', { className: 'pp-text' }, lines[stage.state] || lines.none),
+          stage.summary ? h('p', { className: 'pp-text' }, '摘要：' + stage.summary) : null,
+          evidenceLines(stage.evidence),
         ),
       )
     }
@@ -337,50 +307,131 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 当前该出现的裁决：计划审批 / 判断型部分确认 / 收尾验收确认，共用一张卡片。 */
+    /** 四种裁决的文案。判定不在浏览器里：宿主算好 decision，这里只翻成话。 */
+    const GATE_COPY = {
+      'approve-plan': { title: '等你批准计划', yesLabel: '同意，开始执行', noLabel: '打回' },
+      unblock: { title: '有部分卡住了', yesLabel: '已处理，继续', noLabel: null },
+      'confirm-part': { title: '等你确认', yesLabel: '确认完成', noLabel: '打回' },
+      'confirm-acceptance': {
+        title: '等你确认收尾验收',
+        yesLabel: '确认，项目完成',
+        noLabel: '打回',
+      },
+    }
+
+    function gateText(decision) {
+      if (decision.kind === 'approve-plan') {
+        return (
+          '这份计划包含 ' + decision.partsCount + ' 个部分，覆盖 ' + decision.criteriaCount +
+          ' 条验收标准。批准之后就会开始派分；打回需要写理由。'
+        )
+      }
+      if (decision.kind === 'unblock') {
+        const many = (decision.candidates || []).length > 1
+        return many
+          ? '这些部分卡住了，派分会一直停着。处理完一个点一个「已处理」，并写一句怎么处理的。'
+          : '这个部分卡住了，派分会一直停着。处理完点「已处理」，并写一句怎么处理的。'
+      }
+      if (decision.kind === 'confirm-part') {
+        return decision.summary || '这个部分已产出材料，等你亲眼确认。'
+      }
+      return decision.summary || '整体验收跑过了，等你点头。'
+    }
+
+    /** 当前该出现的裁决：宿主算好，这里只翻成一张卡。 */
     function gateSpec(detail) {
-      if (detail.project.phase === 'awaiting-approval') {
-        return {
-          title: '等你批准计划',
-          text:
-            '这份计划包含 ' + detail.parts.length + ' 个部分，覆盖 ' + detail.criteria.length +
-            ' 条验收标准。批准之后就会开始派分；打回需要写理由。',
-          evidence: [],
-          yesLabel: '同意，开始执行',
-          noLabel: '打回',
-          yes: 'approve',
-          no: 'reject',
-        }
+      const decision = detail.decision
+      if (!decision) return null
+
+      // 状态坏了（例如多个部分同时待确认）：照实说，不给按钮让人点一个错的动作。
+      if (decision.kind === null) {
+        return decision.problem
+          ? { title: '等你处理', text: decision.problem, evidence: [], only: true }
+          : null
       }
 
-      const part = (detail.pending || []).find(function (item) {
-        return item.kind === 'part'
-      })
-      if (part) {
-        return {
-          title: '等你确认：' + part.partId + '「' + part.title + '」',
-          text: part.summary || '这个部分已产出材料，等你亲眼确认。',
-          evidence: part.evidence,
-          yesLabel: '确认完成',
-          noLabel: '打回',
-          yes: 'confirm',
-          no: 'decline',
-        }
+      const copy = GATE_COPY[decision.kind]
+      if (!copy) return null
+
+      const title =
+        decision.kind === 'confirm-part'
+          ? '等你确认：' + decision.partId + '「' + decision.title + '」'
+          : copy.title
+
+      return {
+        title: title,
+        text: gateText(decision),
+        evidence: decision.evidence || [],
+        candidates: decision.candidates || null,
+        yesLabel: copy.yesLabel,
+        noLabel: copy.noLabel,
+        yes: decision.actions.yes,
+        no: decision.actions.no,
+        yesRequiresReason: decision.actions.yes && decision.actions.yes.requiresReason === true,
+      }
+    }
+
+    /** 裁决卡片的按钮：多个候选时逐个点，否则一是一否。 */
+    function renderGateActions(spec, gate, many) {
+      if (many) {
+        return h(
+          'div',
+          null,
+          spec.candidates.map(function (item) {
+            return h(
+              'div',
+              { key: item.partId, className: 'pp-line' },
+              h('span', { className: 'pp-name' }, item.partId),
+              h('span', { className: 'pp-meta' }, item.title),
+              h('span', { className: 'pp-meta' }, item.status === 'interrupted' ? '断在半路' : '阻塞'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'pp-btn pp-btn-primary',
+                  disabled: gate.busy || gate.reason.trim() === '',
+                  onClick: function () {
+                    gate.submit({ action: 'resolvePart', partId: item.partId })
+                  },
+                },
+                '已处理',
+              ),
+            )
+          }),
+        )
       }
 
-      if (detail.final && detail.final.state === 'pending-confirmation') {
-        return {
-          title: '等你确认收尾验收',
-          text: detail.final.summary || '整体验收跑过了，等你点头。',
-          evidence: detail.final.evidence,
-          yesLabel: '确认，项目完成',
-          noLabel: '打回',
-          yes: 'accept',
-          no: 'decline',
-        }
-      }
-
-      return null
+      return h(
+        'div',
+        { className: 'pp-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'pp-btn pp-btn-primary',
+            disabled: gate.busy || (spec.yesRequiresReason && gate.reason.trim() === ''),
+            onClick: function () {
+              gate.submit(spec.yes)
+            },
+          },
+          gate.busy ? '提交中…' : spec.yesLabel,
+        ),
+        // 解除阻塞没有「打回」这个动作，所以这里可能只有一个按钮。
+        spec.no
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'pp-btn',
+                disabled: gate.busy,
+                onClick: function () {
+                  gate.setMode('reject')
+                },
+              },
+              spec.noLabel,
+            )
+          : null,
+      )
     }
 
     function renderGate(detail, gate) {
@@ -388,6 +439,18 @@ window.__ModuleLoader__.load({
       if (spec === null) return null
 
       const rejecting = gate.mode === 'reject'
+      const many = spec.candidates !== null && spec.candidates.length > 1
+      const needsReason = rejecting || spec.yesRequiresReason === true
+
+      // 状态自相矛盾时只把话说清楚，不给按钮。
+      if (spec.only === true) {
+        return h(
+          'div',
+          { className: 'pp-card pp-gate' },
+          h('h2', { className: 'pp-section', style: { marginTop: 0 } }, spec.title),
+          h('p', { className: 'pp-text' }, spec.text),
+        )
+      }
 
       return h(
         'div',
@@ -395,13 +458,15 @@ window.__ModuleLoader__.load({
         h('h2', { className: 'pp-section', style: { marginTop: 0 } }, spec.title),
         h('p', { className: 'pp-text' }, spec.text),
         evidenceLines(spec.evidence),
-        rejecting
+        needsReason
           ? h(
               'div',
               null,
               h('textarea', {
                 className: 'pp-reason',
-                placeholder: '打回理由（必填）：哪里不对、要怎么改',
+                placeholder: rejecting
+                  ? '打回理由（必填）：哪里不对、要怎么改'
+                  : '怎么处理的（必填）：少了什么、补了什么',
                 value: gate.reason,
                 onChange: function (event) {
                   gate.setReason(event.target.value)
@@ -414,13 +479,13 @@ window.__ModuleLoader__.load({
                   'button',
                   {
                     type: 'button',
-                    className: 'pp-btn pp-btn-danger',
+                    className: rejecting ? 'pp-btn pp-btn-danger' : 'pp-btn pp-btn-primary',
                     disabled: gate.busy || gate.reason.trim() === '',
                     onClick: function () {
-                      gate.submit(spec.no)
+                      gate.submit(rejecting ? spec.no : spec.yes)
                     },
                   },
-                  '提交打回',
+                  rejecting ? '提交打回' : spec.yesLabel,
                 ),
                 h(
                   'button',
@@ -436,34 +501,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
             )
-          : h(
-              'div',
-              { className: 'pp-actions' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'pp-btn pp-btn-primary',
-                  disabled: gate.busy,
-                  onClick: function () {
-                    gate.submit(spec.yes)
-                  },
-                },
-                gate.busy ? '提交中…' : spec.yesLabel,
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'pp-btn',
-                  disabled: gate.busy,
-                  onClick: function () {
-                    gate.setMode('reject')
-                  },
-                },
-                spec.noLabel,
-              ),
-            ),
+          : renderGateActions(spec, gate, many),
         gate.result
           ? h(
               'p',
@@ -492,12 +530,10 @@ window.__ModuleLoader__.load({
           detail.project.goal ? h('p', { className: 'pp-text' }, detail.project.goal) : null,
         ),
         renderGate(detail, gate),
-        // 裁决卡片已经替用户摊开了这一处，列表里就不重复同一件事。
-        detail.pending.length > 0 && gateSpec(detail) === null ? renderPending(detail.pending) : null,
         renderCriteria(detail.criteria, detail.retiredCriteria),
         renderParts(detail.parts),
         renderApprovals(detail.approvals),
-        renderFinal(detail.final),
+        renderAcceptance(detail.acceptanceStage),
       )
     }
 
@@ -695,10 +731,8 @@ window.__ModuleLoader__.load({
         function () {
           if (detail.status !== 'ready' || !detail.payload || detail.payload.ok !== true) return
           const payload = detail.payload
-          const waiting =
-            payload.project.phase === 'awaiting-approval' ||
-            (payload.pending && payload.pending.length > 0) ||
-            (payload.final && payload.final.state === 'pending-confirmation')
+          // 「需要用户」只有一个判据：宿主的裁决非空 —— 阻塞与中断也算在里面。
+          const waiting = payload.decision != null && payload.decision.kind !== null
           setAttention(waiting === true)
         },
         [detail],
@@ -715,7 +749,7 @@ window.__ModuleLoader__.load({
       )
 
       const submit = React.useCallback(
-        function (gate) {
+        function (action) {
           if (chosen === null || selected === null) return
           setGateBusy(true)
           setGateResult(null)
@@ -725,7 +759,9 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({
               workspace: chosen,
               name: selected,
-              gate: gate,
+              // 动作名由宿主的裁决给出，浏览器不自己挑方法。
+              gate: action && action.action,
+              part: action && action.partId,
               reason: gateReason.trim(),
             }),
           })
@@ -853,7 +889,7 @@ window.__ModuleLoader__.load({
                 },
               },
               h('div', { className: 'pp-row-name' }, item.ok ? item.name : item.slug),
-              h('div', { className: 'pp-row-meta' }, item.ok ? (PHASES[item.phase] || item.phase) : '读不出来'),
+              h('div', { className: 'pp-row-meta' }, item.ok ? (item.phaseLabel || item.phase) : '读不出来'),
               item.ok ? null : h('div', { className: 'pp-problem' }, item.problem),
             )
           }),

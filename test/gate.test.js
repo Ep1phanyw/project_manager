@@ -1,0 +1,421 @@
+/**
+ * 五处入口的「前置闸门」到底查什么、按什么顺序查 —— 逐字钉死。
+ *
+ * 这是 characterization test，不是 TDD：下面的字符串是从
+ * lib/project-state.js 里逐字抄出来的现有输出，不是我们想要的输出。
+ * 以后只搬代码的重构应当让这个文件原样通过；它过不去，就说明行为变了。
+ *
+ * 每个 test 是一张表，一行一种坏状态。期望值全部硬编码、不用正则 ——
+ * 「理由的措辞」本身也是被钉住的行为之一。
+ *
+ * 「不该查」的单元格是最值钱的部分：它断言调用越过了那道并不存在的检查，
+ * 落到下一道真正失败的条件上。这钉住的是每个入口各自的子集，不是共用的一份。
+ */
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { createProjectState } from '../lib/project-state.js'
+import { memoryStore } from './memory-store.js'
+import { checked } from './fixtures.js'
+
+const AT = '2026-11-23T06:00:00.000Z'
+const CONTRACT_FILE = 'test/login.test.js'
+const CONTRACT_HASH = 'a1b2c3d4e5f60718'
+const CONTRACT_EDITED = '0f1e2d3c4b5a6978'
+
+const DONE = {
+  ok: true,
+  report: { status: 'done', summary: '做完了', evidence: ['test：check 通过'] },
+}
+
+const ONE_PART = [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }]
+const TWO_PARTS = [
+  { title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] },
+  { title: '乙', dependsOn: ['P1'], files: ['b.js'], evidence: 'test', covers: ['AC-1'] },
+]
+
+// ---- 被钉死的理由原文（摘自 lib/project-state.js，一字不改） ----
+
+const RECORDS_UNREADABLE =
+  '部分记录读不懂，先修好 parts.md 再操作：部分记录里有一行认不出来：「这一行谁也认不出来」'
+// 注意：审批解析器报的是原始 markdown 行，连「- 」这个列表符号一起引用。
+const APPROVALS_UNREADABLE =
+  '审批记录读不懂，无法确认计划是否批准：审批记录里有一行认不出来：「- 这一行看不懂」'
+const PLAN_UNREADABLE = '计划读不出来：计划里有一行认不出来：「这不是字段行」'
+const ACCEPTANCE_EDITED = '验收标准在这次批准之后被改过：重新批准才算数'
+const CONTRACT_CHANGED = `验收依据被改过（${CONTRACT_FILE}）：先 /manager contract 重新确认，再继续验收`
+const NOT_APPROVED = '计划尚未批准；先用 /manager approve 批准'
+const NOT_APPROVED_OR_RETURNED = '计划尚未批准或已退回；先用 /manager approve 批准'
+const PHASE_ACCEPTANCE =
+  '所有部分都验收通过了。下一步不是派分，而是真的跑一遍项目验收标准，用 manager_accept 记录结果，等用户点头。'
+const NO_PLAN = '还没有计划；先提交一份计划'
+const PART_MISSING = '计划里没有部分「P1」'
+const REQUEST_BLOCK_NEEDS_DETAIL = '请求阻塞要说清：缺什么、或者为什么现有验收标准做不到'
+const PART_RUNNING = '部分 P1「甲」正在派分中：等它回报'
+const PART_INTERRUPTED = '部分 P1「甲」上一次派分断在半路：用 /manager resolve [说明] 解除之后再派'
+
+/** 收尾验收前面剩下几个部分没验。 */
+const partsLeft = (count) => `还有 ${count} 个部分没验收通过，现在做收尾验收不算数`
+
+/** 一份「已经批准」的项目：单部分、命令检查能过。 */
+function scenario({ parts = ONE_PART, protectedFiles = [], processId = 'pid-1', plan = true } = {}) {
+  const files = { [CONTRACT_FILE]: CONTRACT_HASH }
+  const store = memoryStore()
+  const state = createProjectState({
+    store,
+    now: () => Date.parse(AT),
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => DONE,
+    processId,
+    // 只有契约用例需要它；没有契约的项目不会调到这里。
+    fileHash: (path) => files[path] ?? null,
+  })
+
+  state.startProject({
+    name: 'demo',
+    goal: '把登录做出来',
+    acceptance: checked(['能登录']),
+    protectedFiles,
+  })
+
+  if (plan) {
+    state.submitPlan({ parts })
+    state.approvePlan({ by: 'user' })
+  }
+
+  return { store, state, files }
+}
+
+// ---- 把盘上的状态弄坏（手法抄自既有测试，断言不抄） ----
+
+function breakRecords(store) {
+  store.write('demo', { parts: '这一行谁也认不出来\n' })
+}
+
+function breakApprovals(store) {
+  const { project } = store.read('demo')
+  store.write('demo', { project: project.replace(/^- \S+ 批准$/m, '- 这一行看不懂') })
+}
+
+function breakPlan(store) {
+  store.write('demo', { plan: '# 计划\n\n## [P1] 甲\n\n这不是字段行\n' })
+}
+
+function editAcceptance(store) {
+  store.write('demo', {
+    acceptance: '# 验收标准\n\n## [AC-1] 能登录（改过了）\n\n- 检查：判断型\n',
+  })
+}
+
+/** 重新提交同一份计划：审批历史最后一条变成「更新」，approved 变 false。 */
+function unapprove(state, parts = ONE_PART) {
+  const result = state.submitPlan({ parts })
+  assert.equal(result.ok, true, result.problem)
+}
+
+function changeContract(files) {
+  files[CONTRACT_FILE] = CONTRACT_EDITED
+}
+
+function putInFlight(store, pid) {
+  store.write('demo', {
+    parts: [
+      '# 部分记录',
+      '',
+      `## [P1] 第 1 次 · ${AT}`,
+      '',
+      '- 状态：running',
+      `- 实例：${pid}`,
+      '',
+    ].join('\n'),
+  })
+}
+
+/** 每张表都靠它跑：一行一个坏状态，断言 ok=false 且理由逐字相等。 */
+async function runCells(cells) {
+  for (const cell of cells) {
+    const { store, state, files } = scenario(cell.options)
+    cell.arrange?.({ store, state, files })
+    const result = await cell.run({ store, state, files })
+    assert.equal(result.ok, false, cell.why)
+    assert.equal(result.problem, cell.problem, cell.why)
+  }
+}
+
+test('派分闸门：八种坏状态 + 两个在飞分支各自给出固定理由', async () => {
+  await runCells([
+    {
+      why: '部分记录读不懂',
+      arrange: ({ store }) => breakRecords(store),
+      run: ({ state }) => state.nextPart(),
+      problem: RECORDS_UNREADABLE,
+    },
+    {
+      why: '审批记录读不懂',
+      arrange: ({ store }) => breakApprovals(store),
+      run: ({ state }) => state.nextPart(),
+      problem: APPROVALS_UNREADABLE,
+    },
+    {
+      why: '计划读不出来',
+      arrange: ({ store }) => breakPlan(store),
+      run: ({ state }) => state.nextPart(),
+      problem: PLAN_UNREADABLE,
+    },
+    {
+      why: '批准之后验收标准被改过',
+      arrange: ({ store }) => editAcceptance(store),
+      run: ({ state }) => state.nextPart(),
+      problem: ACCEPTANCE_EDITED,
+    },
+    {
+      why: '契约文件被改过',
+      options: { protectedFiles: [CONTRACT_FILE] },
+      arrange: ({ files }) => changeContract(files),
+      run: ({ state }) => state.nextPart(),
+      problem: CONTRACT_CHANGED,
+    },
+    {
+      why: '计划尚未批准',
+      arrange: ({ state }) => unapprove(state),
+      run: ({ state }) => state.nextPart(),
+      problem: NOT_APPROVED,
+    },
+    {
+      why: '所有部分都验收过了（阶段读作 acceptance）',
+      run: async ({ state }) => {
+        await state.dispatchNext()
+        assert.equal(state.verifyPart({ part: 'P1' }).ok, true)
+        return state.nextPart()
+      },
+      problem: PHASE_ACCEPTANCE,
+    },
+    {
+      why: '还没有计划',
+      options: { plan: false },
+      run: ({ state }) => state.nextPart(),
+      problem: NO_PLAN,
+    },
+    {
+      // 这一格专门钉顺序：dispatchGate 先查 acceptanceProblem，再查批准/阶段。
+      why: '验收标准改过 + 计划未批准同时成立时，验收标准的理由先出',
+      arrange: ({ store, state }) => {
+        unapprove(state)
+        editAcceptance(store)
+      },
+      run: ({ state }) => state.nextPart(),
+      problem: ACCEPTANCE_EDITED,
+    },
+    {
+      why: '有部分正在派分中',
+      arrange: ({ store }) => putInFlight(store, 'pid-1'),
+      run: ({ state }) => state.nextPart(),
+      problem: PART_RUNNING,
+    },
+    {
+      why: '上一次派分断在半路',
+      options: { processId: 'pid-2' },
+      arrange: ({ store }) => putInFlight(store, 'pid-1（上一个进程）'),
+      run: ({ state }) => state.nextPart(),
+      problem: PART_INTERRUPTED,
+    },
+  ])
+})
+
+test('验收闸门：部分记录/批准/计划/验收标准/契约各有固定理由', async () => {
+  await runCells([
+    {
+      why: '部分记录读不懂',
+      arrange: ({ store }) => breakRecords(store),
+      run: ({ state }) => state.verifyPart({ part: 'P1' }),
+      problem: RECORDS_UNREADABLE,
+    },
+    {
+      // approvalProblem 不单独报：坏审批让 approved 变 false，落到批准这道闸。
+      why: '审批记录读不懂（不走「审批记录读不懂」那条消息）',
+      arrange: ({ store }) => breakApprovals(store),
+      run: ({ state }) => state.verifyPart({ part: 'P1' }),
+      problem: NOT_APPROVED_OR_RETURNED,
+    },
+    {
+      // planProblem 不在验收前置里：计划读不出来只会让 parts 为空。
+      why: '计划读不出来（不查 planProblem，落到「计划里没有部分」）',
+      arrange: ({ store }) => breakPlan(store),
+      run: ({ state }) => state.verifyPart({ part: 'P1' }),
+      problem: PART_MISSING,
+    },
+    {
+      why: '批准之后验收标准被改过',
+      arrange: ({ store }) => editAcceptance(store),
+      run: ({ state }) => state.verifyPart({ part: 'P1' }),
+      problem: ACCEPTANCE_EDITED,
+    },
+    {
+      why: '契约文件被改过',
+      options: { protectedFiles: [CONTRACT_FILE] },
+      arrange: ({ files }) => changeContract(files),
+      run: ({ state }) => state.verifyPart({ part: 'P1' }),
+      problem: CONTRACT_CHANGED,
+    },
+    {
+      why: '计划尚未批准',
+      arrange: ({ state }) => unapprove(state),
+      run: ({ state }) => state.verifyPart({ part: 'P1' }),
+      problem: NOT_APPROVED_OR_RETURNED,
+    },
+    {
+      // 这一格专门钉顺序：verifyPart 先查批准/阶段，再查 acceptanceProblem。
+      why: '验收标准改过 + 计划未批准同时成立时，批准的理由先出',
+      arrange: ({ store, state }) => {
+        unapprove(state)
+        editAcceptance(store)
+      },
+      run: ({ state }) => state.verifyPart({ part: 'P1' }),
+      problem: NOT_APPROVED_OR_RETURNED,
+    },
+  ])
+})
+
+test('报阻塞闸门：不查契约文件，别的四道各有固定理由', async () => {
+  await runCells([
+    {
+      why: '部分记录读不懂',
+      arrange: ({ store }) => breakRecords(store),
+      run: ({ state }) => state.requestBlock({ part: 'P1', condition: 'missing-user-input' }),
+      problem: RECORDS_UNREADABLE,
+    },
+    {
+      why: '审批记录读不懂（approved 变 false）',
+      arrange: ({ store }) => breakApprovals(store),
+      run: ({ state }) => state.requestBlock({ part: 'P1', condition: 'missing-user-input' }),
+      problem: NOT_APPROVED_OR_RETURNED,
+    },
+    {
+      why: '批准之后验收标准被改过',
+      arrange: ({ store }) => editAcceptance(store),
+      run: ({ state }) => state.requestBlock({ part: 'P1', condition: 'missing-user-input' }),
+      problem: ACCEPTANCE_EDITED,
+    },
+    {
+      // 这一格是「必须不查」：契约被改过也放行，落到「说明没写」。
+      why: '契约文件被改过（不查契约，落到「请求阻塞要说清」）',
+      options: { protectedFiles: [CONTRACT_FILE] },
+      arrange: ({ files }) => changeContract(files),
+      run: ({ state }) => state.requestBlock({ part: 'P1', condition: 'missing-user-input' }),
+      problem: REQUEST_BLOCK_NEEDS_DETAIL,
+    },
+    {
+      why: '计划尚未批准',
+      arrange: ({ state }) => unapprove(state),
+      run: ({ state }) => state.requestBlock({ part: 'P1', condition: 'missing-user-input' }),
+      problem: NOT_APPROVED_OR_RETURNED,
+    },
+    {
+      // 这一格专门钉顺序：requestBlock 先查批准/阶段，再查 acceptanceProblem。
+      why: '验收标准改过 + 计划未批准同时成立时，批准的理由先出',
+      arrange: ({ store, state }) => {
+        unapprove(state)
+        editAcceptance(store)
+      },
+      run: ({ state }) => state.requestBlock({ part: 'P1', condition: 'missing-user-input' }),
+      problem: NOT_APPROVED_OR_RETURNED,
+    },
+  ])
+})
+
+test('确认闸门：部分记录/批准/验收标准/契约各有固定理由', async () => {
+  await runCells([
+    {
+      why: '部分记录读不懂',
+      arrange: ({ store }) => breakRecords(store),
+      run: ({ state }) => state.confirmPart({ by: 'user' }),
+      problem: RECORDS_UNREADABLE,
+    },
+    {
+      why: '审批记录读不懂（approved 变 false）',
+      arrange: ({ store }) => breakApprovals(store),
+      run: ({ state }) => state.confirmPart({ by: 'user' }),
+      problem: NOT_APPROVED_OR_RETURNED,
+    },
+    {
+      why: '批准之后验收标准被改过',
+      arrange: ({ store }) => editAcceptance(store),
+      run: ({ state }) => state.confirmPart({ by: 'user' }),
+      problem: ACCEPTANCE_EDITED,
+    },
+    {
+      why: '契约文件被改过',
+      options: { protectedFiles: [CONTRACT_FILE] },
+      arrange: ({ files }) => changeContract(files),
+      run: ({ state }) => state.confirmPart({ by: 'user' }),
+      problem: CONTRACT_CHANGED,
+    },
+    {
+      why: '计划尚未批准',
+      arrange: ({ state }) => unapprove(state),
+      run: ({ state }) => state.confirmPart({ by: 'user' }),
+      problem: NOT_APPROVED_OR_RETURNED,
+    },
+    {
+      // 这一格专门钉顺序：decideConfirmation 先查批准/阶段，再查 acceptanceProblem。
+      why: '验收标准改过 + 计划未批准同时成立时，批准的理由先出',
+      arrange: ({ store, state }) => {
+        unapprove(state)
+        editAcceptance(store)
+      },
+      run: ({ state }) => state.confirmPart({ by: 'user' }),
+      problem: NOT_APPROVED_OR_RETURNED,
+    },
+  ])
+})
+
+test('收尾验收闸门：不查部分记录、不查批准，验收标准先于契约', async () => {
+  await runCells([
+    {
+      // 这一格是「必须不查」：记录读不懂也放行，落到「还有几个部分没验收」。
+      why: '部分记录读不懂（不查记录，落到「还有几个部分没验收」）',
+      arrange: ({ store }) => breakRecords(store),
+      run: ({ state }) => state.acceptRun({ summary: 'x', evidence: ['test：ok'] }),
+      problem: partsLeft(1),
+    },
+    {
+      why: '批准之后验收标准被改过',
+      arrange: ({ store }) => editAcceptance(store),
+      run: ({ state }) => state.acceptRun({ summary: 'x', evidence: ['test：ok'] }),
+      problem: ACCEPTANCE_EDITED,
+    },
+    {
+      why: '契约文件被改过',
+      options: { protectedFiles: [CONTRACT_FILE] },
+      arrange: ({ files }) => changeContract(files),
+      run: ({ state }) => state.acceptRun({ summary: 'x', evidence: ['test：ok'] }),
+      problem: CONTRACT_CHANGED,
+    },
+    {
+      // 这一格是「必须不查」：没批准也放行，落到「还有几个部分没验收」。
+      // P1 已验收通过；重提计划让 approved 变 false，同时 P2 还没做。
+      why: '计划尚未批准（不查批准，落到「还有几个部分没验收」）',
+      options: { parts: TWO_PARTS },
+      run: async ({ state }) => {
+        await state.dispatchNext()
+        assert.equal(state.verifyPart({ part: 'P1' }).ok, true)
+        unapprove(state, TWO_PARTS)
+        return state.acceptRun({ summary: 'x', evidence: ['test：ok'] })
+      },
+      problem: partsLeft(1),
+    },
+    {
+      // 这一格专门钉顺序：acceptRun 先查 acceptanceProblem，再查契约。
+      why: '验收标准改过 + 契约文件被改过同时成立时，验收标准的理由先出',
+      options: { protectedFiles: [CONTRACT_FILE] },
+      arrange: ({ store, files }) => {
+        editAcceptance(store)
+        changeContract(files)
+      },
+      run: ({ state }) => state.acceptRun({ summary: 'x', evidence: ['test：ok'] }),
+      problem: ACCEPTANCE_EDITED,
+    },
+  ])
+})
+
