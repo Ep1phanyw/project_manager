@@ -59,7 +59,7 @@ npm 发布**不是收录前提**，但发布后市场能显示下载量、安装
 ## 1. 本地必须全绿
 
 ```
-node scripts/check.js     # 21 个模块都能加载
+node scripts/check.js     # 31 个模块都能加载
 node test/run.js          # 455 条用例
 node scripts/pack-check.js # 打包清单自检
 ```

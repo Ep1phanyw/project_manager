@@ -214,6 +214,9 @@
 | `lib/host.js` | 平台适配器：子对话、git 快照、来源校验、读文件、写日志、面板路由、引导 |
 | `client.js` | 浏览器半：项目面板（手写、零构建，由 DSH 模块加载器注册） |
 | `lib/project-state.js` | 状态机：启动、计划、审批、派分、验收、收尾与迁移 |
+| `lib/read-state.js` | 只读路径：把项目解析成当前状态（只需要 store） |
+| `lib/documents.js`、`lib/plan-rules.js`、`lib/report-rules.js` | 状态文件的格式、计划规则、回报与理由规则 |
+| `lib/commit.js`、`lib/text.js`、`lib/phases.js` | 落盘接缝、文本工具、阶段枚举 |
 | `lib/decision.js` | 「此刻等用户裁决什么」与收尾验收的进度：判定只在这里 |
 | `lib/panel-*.js` | 面板的只读路由、视图模型与按工作区读取 |
 | `lib/store.js`、`lib/records.js`、`lib/format.js` | markdown 落盘、记录解析、给人看的渲染 |

@@ -32,7 +32,7 @@ node scripts/pack-check.js # 打包清单自检
 | `lib/read-state.js` | 只读路径：把项目解析成当前状态，只需要 store |
 | `lib/report-rules.js` | 回报与理由的规则：子对话的回报算不算数、打回要不要理由 |
 | `lib/phases.js` | 阶段枚举（读写两侧共用的那几个字符串） |
-| `lib/documents.js` | 状态文件的格式：四个文件的渲染与解析、格式规则、契约与检查指纹 |
+| `lib/documents.js` | 状态文件的格式：project / acceptance / plan 与验收标准的渲染和解析、格式规则、契约与检查指纹 |
 | `lib/plan-rules.js` | 计划的规则：编号、依赖成环、文件集重叠、覆盖与契约 |
 | `lib/text.js` | 文本与路径的几个纯函数（trim、归一、去空白列表） |
 | `lib/decision.js` | 「此刻等用户裁决什么」与收尾进度：判定只在这里 |
