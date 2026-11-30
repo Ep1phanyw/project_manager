@@ -123,10 +123,7 @@ window.__ModuleLoader__.load({
      * 所以侧栏图标（它一直挂载）起一个全局扫描：把每个工作区的项目列表读一遍，
      * 只看每行的 `waiting` 标记（宿主算好的「裁决非空」）。
      */
-    const waitingStore = { any: false, byPath: {}, listeners: new Set() }
-
-    /** 当前正在跑的扫描器；面板提交完裁决后可以催它一次。 */
-    let triggerScan = null
+    const waitingStore = { any: false, byPath: {}, listeners: new Set(), refresh: null }
 
     function sameWaiting(left, right) {
       const keys = Object.keys(left)
@@ -308,24 +305,25 @@ window.__ModuleLoader__.load({
       }
 
       scan()
-      // 面板刚提交完裁决时可以立刻催一次，不必等下一个 5 秒。
-      triggerScan = scan
       const timer = setInterval(scan, WORKSPACE_POLL_MS)
       function onFocus() {
         scan()
       }
       window.addEventListener('focus', onFocus)
-      return function () {
-        stopped = true
-        triggerScan = null
-        clearInterval(timer)
-        window.removeEventListener('focus', onFocus)
+      return {
+        /** 面板提交完裁决后可以立刻催一次，不必等下一个 5 秒。 */
+        refresh: scan,
+        stop: function () {
+          stopped = true
+          clearInterval(timer)
+          window.removeEventListener('focus', onFocus)
+        },
       }
     }
 
-    /** 马上重扫一次（面板提交完裁决后调用）。 */
+    /** 马上重扫一次（面板提交完裁决后调用）。没有在跑的扫描器时什么都不做。 */
     function refreshWaiting() {
-      if (typeof triggerScan === 'function') triggerScan()
+      if (typeof waitingStore.refresh === 'function') waitingStore.refresh()
     }
 
     /**
@@ -1329,7 +1327,14 @@ window.__ModuleLoader__.load({
         // 也不依赖图标能不能拿到工作区列表 —— 工作区清单由宿主的 /awaiting 给。
         ctx.effect(
           function () {
-            return startWaitingWatch(recallWorkspaces())
+            const watch = startWaitingWatch(recallWorkspaces())
+            // 面板提交完裁决后要能立刻催一次：句柄挂在 waitingStore 上，
+            // 不再用模块级的可变函数指针。
+            waitingStore.refresh = watch.refresh
+            return function () {
+              waitingStore.refresh = null
+              watch.stop()
+            }
           },
           'project_manager: waiting watch',
         )
