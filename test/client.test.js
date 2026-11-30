@@ -126,6 +126,20 @@ test('任何一个工作区在等，侧栏就该亮', () => {
   assert.equal(pure.anyWaiting({ A: false, B: true }), true)
 })
 
+test('宿主回的「哪些工作区在等」按路径摊平；形状不对就返回 null', () => {
+  assert.deepEqual(
+    pure.awaitingByPath({
+      ok: true,
+      workspaces: [{ path: 'A', waiting: true }, { path: 'B', waiting: false }, { path: '' }],
+    }),
+    { A: true, B: false },
+  )
+  assert.equal(pure.awaitingByPath({ ok: false }), null)
+  assert.equal(pure.awaitingByPath({ ok: true, workspaces: 'nope' }), null)
+  assert.equal(pure.awaitingByPath({ ok: true, workspaces: [], unsupported: true }), null)
+  assert.equal(pure.awaitingByPath(null), null)
+})
+
 // ── 裁决卡片 ──────────────────────────────────────────────
 
 test('计划待批准：卡片有同意与打回两个动作，身份能对上', () => {

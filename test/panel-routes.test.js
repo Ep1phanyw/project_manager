@@ -4,7 +4,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { PANEL_PREFIX, createGateHandler, createPanelApi, registerPanelRoutesOn } from '../lib/panel-routes.js'
+import {
+  PANEL_PREFIX,
+  createAwaitingApi,
+  createGateHandler,
+  createPanelApi,
+  registerPanelRoutesOn,
+} from '../lib/panel-routes.js'
 import { createProjectState } from '../lib/project-state.js'
 import { createFsStore } from '../lib/store.js'
 import { judged } from './fixtures.js'
@@ -31,6 +37,51 @@ async function call(api, path, { method = 'GET' } = {}) {
   const response = await api.handle(new Request(`http://local${path}`, { method }))
   return { status: response.status, body: await response.json() }
 }
+
+// ── /awaiting：告诉浏览器「哪些工作区有项目在等」────────────
+
+test('/awaiting 汇总哪些工作区在等，浏览器不必自己猜工作区', async () => {
+  const api = createAwaitingApi({
+    listWorkspaces: () => [
+      { path: 'D:\\work\\a', title: '甲' },
+      { path: 'D:\\work\\b', title: '乙' },
+      { title: '没有路径的' },
+    ],
+    waitingInWorkspace: (path) => path.endsWith('a'),
+  })
+
+  const { status, body } = await call(api, `${PANEL_PREFIX}/awaiting`)
+
+  assert.equal(status, 200)
+  assert.deepEqual(body.workspaces, [
+    { path: 'D:\\work\\a', title: '甲', waiting: true },
+    { path: 'D:\\work\\b', title: '乙', waiting: false },
+  ])
+})
+
+test('/awaiting 读不动工作区注册表时给空清单，不报错', async () => {
+  const api = createAwaitingApi({
+    listWorkspaces: () => {
+      throw new Error('没有注册表')
+    },
+    waitingInWorkspace: () => true,
+  })
+
+  const { status, body } = await call(api, `${PANEL_PREFIX}/awaiting`)
+
+  assert.equal(status, 200)
+  assert.deepEqual(body, { ok: true, workspaces: [], unsupported: true })
+})
+
+test('/awaiting 只读：非 GET 回 405', async () => {
+  const api = createAwaitingApi({ listWorkspaces: () => [], waitingInWorkspace: () => false })
+
+  const response = await api.handle(
+    new Request(`http://local${PANEL_PREFIX}/awaiting`, { method: 'POST' }),
+  )
+
+  assert.equal(response.status, 405)
+})
 
 test('缺 workspace 参数时是协议错误，不是空列表', async () => {
   const { status, body } = await call(createPanelApi(), `${PANEL_PREFIX}/projects`)

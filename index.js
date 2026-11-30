@@ -10,8 +10,9 @@ import { execFileSync } from 'node:child_process'
 import { join, resolve, sep } from 'node:path'
 
 import { formatStatus } from './lib/format.js'
-import { PANEL_PREFIX, createGateHandler, createPanelApi, registerPanelRoutesOn } from './lib/panel-routes.js'
+import { PANEL_PREFIX, createAwaitingApi, createGateHandler, createPanelApi, registerPanelRoutesOn } from './lib/panel-routes.js'
 import { EVIDENCE_TYPES, createProjectState } from './lib/project-state.js'
+import { createProjectReader } from './lib/project-reader.js'
 import { createFsStore } from './lib/store.js'
 
 import { formatBlockReport } from './lib/format.js'
@@ -855,6 +856,22 @@ function registerPanelRoutes(ctx, stateAt) {
   })
   const gate = createGateHandler(api)
 
+  // 侧栏提示点的全局扫描：宿主知道所有工作区（注册表），浏览器半不必自己找。
+  const awaiting = createAwaitingApi({
+    listWorkspaces: () => {
+      const registry = typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined
+      // 没有注册表就返回 null：路由会据此告诉浏览器「这条我答不了」。
+      return typeof registry?.list === 'function' ? registry.list() : null
+    },
+    waitingInWorkspace: (workspace) => {
+      const list = createProjectReader({ workspace }).list()
+      return (
+        list.ok === true &&
+        (list.projects ?? []).some((row) => row.ok === true && row.waiting === true)
+      )
+    },
+  })
+
   // 读走 resource，写走 handler —— resource 路由只服务 GET/HEAD，
   // 非 GET 会被框架直接回 405，裁决必须自己拥有请求生命周期。
   //
@@ -864,6 +881,7 @@ function registerPanelRoutes(ctx, stateAt) {
   registerPanelRoutesOn(ctx, [
     { kind: 'exact', path: `${PANEL_PREFIX}/projects`, auth: 'anonymous', resource: (request) => api.handle(request) },
     { kind: 'exact', path: `${PANEL_PREFIX}/project`, auth: 'anonymous', resource: (request) => api.handle(request) },
+    { kind: 'exact', path: `${PANEL_PREFIX}/awaiting`, auth: 'anonymous', resource: (request) => awaiting.handle(request) },
     { kind: 'exact', path: `${PANEL_PREFIX}/gate`, auth: 'anonymous', handler: gate },
   ])
 }

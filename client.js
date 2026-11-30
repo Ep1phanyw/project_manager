@@ -39,14 +39,16 @@ window.__ModuleLoader__.load({
         border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 50%,transparent) !important;
         background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit)}
       .pp-select:hover{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 38%,transparent) !important}
-      .pp-select-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .pp-select-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .pp-caret{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;opacity:.55}
       .pp-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:220px;max-width:360px;max-height:320px;overflow:auto;
         padding:6px;border-radius:12px;background:var(--dsw-alias-bg-overlay,#fff);
         border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 55%,transparent);
         box-shadow:0 10px 28px rgba(0,0,0,.16)}
-      .pp-menu-item{display:block;width:100%;text-align:left;font:inherit;font-size:12px;cursor:pointer;
+      .pp-menu-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;font:inherit;font-size:12px;cursor:pointer;
         padding:7px 10px;border:none !important;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,inherit)}
+      .pp-menu-text{flex:1;min-width:0}
+      .pp-menu-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .pp-menu-item:hover{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 8%,transparent)}
       .pp-menu-item.is-active{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 14%,transparent)}
       .pp-menu-path{display:block;margin-top:2px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
@@ -104,8 +106,8 @@ window.__ModuleLoader__.load({
       .pp-dot{position:absolute;top:-2px;right:-3px;width:6px;height:6px;border-radius:50%;
         background:var(--dsw-alias-brand-primary,#4d6bfe);
         box-shadow:0 0 0 2px var(--dsw-alias-bg-base,transparent)}
-      .pp-ws-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-left:6px;
-        vertical-align:middle;background:var(--dsw-alias-brand-primary,#4d6bfe)}
+      .pp-ws-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-left:auto;
+        flex:0 0 auto;vertical-align:middle;background:var(--dsw-alias-brand-primary,#4d6bfe)}
       .pp-candidates{display:flex;flex-direction:column;gap:8px;margin-top:10px}
       .pp-candidates .pp-line{align-items:center;justify-content:space-between;gap:8px;
         padding:6px 0;border-top:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
@@ -187,18 +189,56 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /**
-     * 全局扫描：每 WORKSPACE_POLL_MS 把每个工作区读一遍，维护「哪些工作区在等用户」。
-     * 某个工作区读失败时保留上一次的判断 —— 一次网络抖动不该把提示点闪掉。
-     */
-    function startWaitingWatch(workspaces) {
+    /** 全局扫描要读哪些工作区：图标可能拿不到工作区列表，所以记住上次见过的。 */
+    const WORKSPACES_KEY = 'dsh-project-manager:workspaces'
+
+    function rememberWorkspaces(workspaces) {
       const paths = scanPlan(workspaces)
+      if (paths.length === 0) return
+      try {
+        window.localStorage.setItem(WORKSPACES_KEY, JSON.stringify(paths))
+      } catch {
+        // 隐私模式、配额满：记不住就算了，下次打开面板再学一遍。
+      }
+    }
+
+    function recallWorkspaces() {
+      try {
+        const raw = window.localStorage.getItem(WORKSPACES_KEY)
+        const parsed = raw ? JSON.parse(raw) : []
+        return Array.isArray(parsed)
+          ? parsed.filter(function (path) {
+              return typeof path === 'string' && path !== ''
+            })
+          : []
+      } catch {
+        return []
+      }
+    }
+
+    /** 宿主回的「哪些工作区在等」→ byPath。答不了（或形状不对）返回 null，交给退路。 */
+    function awaitingByPath(payload) {
+      if (!payload || payload.ok !== true || payload.unsupported === true) return null
+      if (!Array.isArray(payload.workspaces)) return null
+      const next = {}
+      payload.workspaces.forEach(function (item) {
+        if (!item || typeof item.path !== 'string' || item.path === '') return
+        next[item.path] = item.waiting === true
+      })
+      return next
+    }
+
+    /**
+     * 全局扫描：每 WORKSPACE_POLL_MS 问一次宿主「哪些工作区在等用户」。
+     * 宿主没这条路由时，退回按已知工作区逐个读项目列表。
+     * 读失败时保留上一次的判断 —— 一次网络抖动不该把提示点闪掉。
+     */
+    function startWaitingWatch(paths) {
       let stopped = false
       let running = false
 
-      function scan() {
-        if (running || stopped) return
-        running = true
+      /** 退路：没有 /awaiting（老宿主）时，按已知工作区逐个读。 */
+      function scanPerWorkspace() {
         const next = Object.assign({}, waitingStore.byPath)
         const step = function (index) {
           if (stopped) {
@@ -225,6 +265,28 @@ window.__ModuleLoader__.load({
             })
         }
         step(0)
+      }
+
+      function scan() {
+        if (running || stopped) return
+        running = true
+        requestJson(API + '/awaiting', { headers: { accept: 'application/json' } })
+          .then(function (payload) {
+            running = false
+            if (stopped) return
+            const byPath = awaitingByPath(payload)
+            // 宿主答不了，或者它说一个工作区都没有（可能是刚启动）：
+            // 只要我们自己知道路径就亲自去看一眼。
+            if (byPath === null || (Object.keys(byPath).length === 0 && paths.length > 0)) {
+              scanPerWorkspace()
+              return
+            }
+            publishWaiting(byPath)
+          })
+          .catch(function () {
+            running = false
+            if (!stopped) scanPerWorkspace()
+          })
       }
 
       scan()
@@ -764,9 +826,13 @@ window.__ModuleLoader__.load({
                       setOpen(false)
                     },
                   },
-                  item.title || item.path,
-                  h('span', { className: 'pp-menu-path' }, item.path),
-                  // 每个工作区各有一个点：用户不必挨个点开才知道是哪个在等。
+                  h(
+                    'span',
+                    { className: 'pp-menu-text' },
+                    h('span', { className: 'pp-menu-title' }, item.title || item.path),
+                    h('span', { className: 'pp-menu-path' }, item.path),
+                  ),
+                  // 每个工作区各有一个点，靠右：不必挨个点开才知道是哪个在等。
                   props.waitingByPath && props.waitingByPath[item.path]
                     ? h('span', { className: 'pp-ws-dot', title: '这个工作区有项目在等用户' })
                     : null,
@@ -790,6 +856,15 @@ window.__ModuleLoader__.load({
       const [detail, setDetail] = React.useState({ status: 'idle' })
       // 哪些工作区有项目在等用户：给工作区下拉画点，也是侧栏提示点的来源。
       const waiting = useWaiting()
+
+      // 记住工作区列表：侧栏图标不一定拿得到它，靠这份记住的继续扫描。
+      const workspaceKey = scanPlan(workspaces).join('\n')
+      React.useEffect(
+        function () {
+          rememberWorkspaces(workspaces)
+        },
+        [workspaceKey],
+      )
 
       const [gateMode, setGateMode] = React.useState('idle')
       const [gateReason, setGateReason] = React.useState('')
@@ -1144,12 +1219,16 @@ window.__ModuleLoader__.load({
         return snapshot.items
       })
       const waiting = useWaiting()
-      const watchKey = scanPlan(workspaces).join('\n')
+
+      const known = scanPlan(workspaces)
+      const paths = known.length > 0 ? known : recallWorkspaces()
+      const watchKey = paths.join('\n')
+      if (known.length > 0) rememberWorkspaces(workspaces)
 
       React.useEffect(
         function () {
-          if (watchKey === '') return undefined
-          return startWaitingWatch(workspaces)
+          // 宿主知道所有工作区，所以即便这里一个都没拿到也要问一次。
+          return startWaitingWatch(watchKey === '' ? [] : watchKey.split('\n'))
         },
         [watchKey],
       )
@@ -1164,7 +1243,7 @@ window.__ModuleLoader__.load({
           h('path', { d: 'M1.5 6h13', stroke: 'currentColor', strokeWidth: 1.2 }),
           h('path', { d: 'M5.5 6v7.5', stroke: 'currentColor', strokeWidth: 1.2 }),
         ),
-        waiting ? h('span', { className: 'pp-dot', 'aria-hidden': true }) : null,
+        waiting.any ? h('span', { className: 'pp-dot', 'aria-hidden': true }) : null,
       )
     }
 
@@ -1179,6 +1258,7 @@ window.__ModuleLoader__.load({
         hasWaiting: hasWaiting,
         scanPlan: scanPlan,
         anyWaiting: anyWaiting,
+        awaitingByPath: awaitingByPath,
       }
     }
 
