@@ -8,9 +8,9 @@ import { REPORTS, approved } from './world.js'
 /**
  * 只读模型的不变量：读一个项目**只需要 store**。
  *
- * 这条以前只是约定 —— 面板自己拼一个「只注三项」的状态机，少注的那几项不会报错，
- * 只会在某个分支里静默给出错答案。现在写路径的注入被换成会抛错的桩：
- * 谁在读的时候顺手动用了它们，测试立刻炸。
+ * 这条以前只是约定（面板自己拼一个「只注三项」的状态机，少注的那几项不会报错，
+ * 只会在某个分支里静默给出错答案）。现在读路径根本不经过状态机 ——
+ * 它由 lib/read-state.js 的 createReader 装配，只拿 store 与三个配置项。
  */
 
 test('只给 store 就能读出完整状态：裁决、记录、部分、验收标准都在', async () => {
@@ -39,13 +39,16 @@ test('读不出来的项目照常给可读的错误', () => {
   assert.equal(read.status(undefined).ok, false, '没有任何项目时要说清楚')
 })
 
-test('读路径一旦用到写路径的注入，会当场炸而不是静默给错答案', async () => {
+test('读模型只认 store：别的服务一个都不用给，缺 store 直接拒绝', () => {
   const { store } = approved({ report: REPORTS.pending })
 
-  // 读状态成功就说明写路径的桩一次都没被碰到。
-  assert.equal(createReadModel({ store }).status('demo').ok, true)
+  // 只有 read / listProjects 的 store 也能读 —— 这就是「只需要 store」的证明。
+  const bare = {
+    read: store.read,
+    listProjects: store.listProjects,
+  }
+  assert.equal(createReadModel({ store: bare }).status('demo').ok, true)
 
-  // 构造参数缺 store 时直接拒绝，别造一个「看起来能用」的读模型。
   assert.throws(() => createReadModel({}), /缺少 store/)
   assert.throws(() => createReadModel({ store: {} }), /缺少 store/)
 })
