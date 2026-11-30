@@ -66,11 +66,15 @@ window.__ModuleLoader__.load({
       .pp-body{display:flex;align-items:flex-start;gap:24px;max-width:1080px}
       .pp-list{width:240px;flex-shrink:0}
       .pp-detail{flex:1;min-width:0}
-      .pp-row{display:block;width:100%;text-align:left;font:inherit;cursor:pointer;
+      .pp-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;font:inherit;cursor:pointer;
         padding:8px 12px;margin-bottom:6px;border-radius:10px;
         border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 55%,transparent) !important;
         background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);
         transition:border-color .12s ease,background .12s ease}
+      .pp-row-text{flex:1;min-width:0}
+      .pp-row-badge{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;font-size:11px;
+        white-space:nowrap;color:var(--dsw-alias-state-warn-primary,#b45309)}
+      .pp-row-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor}
       .pp-row:hover{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 40%,transparent) !important}
       .pp-row.is-active{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 70%,transparent) !important;
         background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 7%,var(--dsw-alias-bg-layer-1,transparent))}
@@ -1192,9 +1196,22 @@ window.__ModuleLoader__.load({
                   context.setSelected(item.slug)
                 },
               },
-              h('div', { className: 'pp-row-name' }, item.ok ? item.name : item.slug),
-              h('div', { className: 'pp-row-meta' }, item.ok ? (item.phaseLabel || item.phase) : '读不出来'),
-              item.ok ? null : h('div', { className: 'pp-problem' }, item.problem),
+              h(
+                'div',
+                { className: 'pp-row-text' },
+                h('div', { className: 'pp-row-name' }, item.ok ? item.name : item.slug),
+                h('div', { className: 'pp-row-meta' }, item.ok ? (item.phaseLabel || item.phase) : '读不出来'),
+                item.ok ? null : h('div', { className: 'pp-problem' }, item.problem),
+              ),
+              // 有东西在等的项目标出来，并写清是哪一种裁决 —— 不用点进去猜。
+              item.ok && item.waiting
+                ? h(
+                    'span',
+                    { className: 'pp-row-badge', title: '这个项目有东西在等你' },
+                    h('span', { className: 'pp-row-dot', 'aria-hidden': true }),
+                    waitingLabel(item.waitingKind),
+                  )
+                : null,
             )
           }),
         ),
@@ -1274,6 +1291,19 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** 列表上标出「等的是哪一种裁决」：只画一个点看不出区别，得写出来。 */
+    const WAITING_LABELS = {
+      'approve-plan': '待批准计划',
+      unblock: '待解除',
+      'confirm-part': '待确认',
+      'confirm-acceptance': '待收尾确认',
+    }
+
+    function waitingLabel(kind) {
+      if (!kind) return ''
+      return WAITING_LABELS[kind] ?? '待处理'
+    }
+
     // 测试钩子：只有测试会先摆好这个全局；生产里它不存在，等于没有。
     if (globalThis.__PROJECT_PANEL_HOOKS__) {
       globalThis.__PROJECT_PANEL_HOOKS__.pure = {
@@ -1282,6 +1312,7 @@ window.__ModuleLoader__.load({
         gateSpec: gateSpec,
         gateText: gateText,
         waitingIn: waitingIn,
+        waitingLabel: waitingLabel,
         hasWaiting: hasWaiting,
         scanPlan: scanPlan,
         anyWaiting: anyWaiting,

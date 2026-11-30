@@ -140,6 +140,16 @@ test('宿主回的「哪些工作区在等」按路径摊平；形状不对就�
   assert.equal(pure.awaitingByPath(null), null)
 })
 
+test('列表上写清「等的是哪一种裁决」：一个点看不出区别', () => {
+  assert.equal(pure.waitingLabel('approve-plan'), '待批准计划')
+  assert.equal(pure.waitingLabel('unblock'), '待解除')
+  assert.equal(pure.waitingLabel('confirm-part'), '待确认')
+  assert.equal(pure.waitingLabel('confirm-acceptance'), '待收尾确认')
+  assert.equal(pure.waitingLabel('以后新加的'), '待处理')
+  assert.equal(pure.waitingLabel(null), '')
+  assert.equal(pure.waitingLabel(undefined), '')
+})
+
 // ── 裁决卡片 ──────────────────────────────────────────────
 
 test('计划待批准：卡片有同意与打回两个动作，身份能对上', () => {

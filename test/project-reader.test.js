@@ -84,6 +84,41 @@ test('列表给出项目名与阶段，并按最后更新时间倒序', () => {
     )
     assert.equal(result.projects[0].updatedAt, newer.toISOString())
     assert.equal(result.projects[1].updatedAt, older.toISOString())
+    // 新建的项目还在规划：既没在等用户，也没有「等的是哪一种」。
+    assert.deepEqual(
+      result.projects.map((item) => [item.waiting, item.waitingKind, item.phaseLabel]),
+      [
+        [false, null, '规划'],
+        [false, null, '规划'],
+      ],
+    )
+  } finally {
+    cleanup()
+  }
+})
+
+test('列表标出「在等用户」以及等的是哪一种裁决', () => {
+  const { dir, cleanup } = temp()
+  try {
+    const slug = makeProject(dir, 'demo')
+
+    const fresh = createProjectReader({ workspace: dir }).list().projects[0]
+    assert.equal(fresh.waitingKind, null, '刚启动时没有裁决')
+
+    // 提交计划 → 变成「待批准计划」，列表要立刻反映出来。
+    const state = createProjectState({
+      store: createFsStore(join(dir, '.scratch')),
+      runCommand: () => ({ code: 0, output: 'ok' }),
+    })
+    const planned = state.submitPlan({
+      project: slug,
+      parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }],
+    })
+    assert.equal(planned.ok, true, planned.problem)
+
+    const waiting = createProjectReader({ workspace: dir }).list().projects[0]
+    assert.equal(waiting.waiting, true)
+    assert.equal(waiting.waitingKind, 'approve-plan')
   } finally {
     cleanup()
   }
