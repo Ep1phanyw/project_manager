@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
+import { started } from './world.js'
 
 const AT = '2026-11-23T00:00:00.000Z'
 
@@ -24,10 +25,8 @@ const WAITING = {
 }
 
 function setup() {
-  const store = memoryStore()
-  const state = createProjectState({ runCommand: () => ({ code: 0, output: 'ok' }), store, now: () => Date.parse(AT) })
-  state.startProject({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) })
-  return { store, state }
+  // 只建项目：这一组的用例都在验「计划本身哪里会被拒」。
+  return started({ acceptance: checked(['一条']) })
 }
 
 function approved(store) {

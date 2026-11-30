@@ -71,10 +71,17 @@ export function world({
   return { store, state }
 }
 
+/** 只建了项目、还没提交计划：验「计划本身哪里会被拒」的用例从这儿起。 */
+export function started({ name = 'demo', goal = '做点事', acceptance = ACCEPTANCE, ...options } = {}) {
+  const built = world(options)
+  const result = built.state.startProject({ name, goal, acceptance })
+  if (!result.ok) throw new Error(`world: 建项目失败：${result.problem}`)
+  return built
+}
+
 /** 已提交计划、还没批准：停在「待批准」。 */
 export function planned({ name = 'demo', goal = '做点事', acceptance = ACCEPTANCE, parts = ONE_PART, ...options } = {}) {
-  const built = world(options)
-  built.state.startProject({ name, goal, acceptance })
+  const built = started({ name, goal, acceptance, ...options })
   const result = built.state.submitPlan({ parts })
   if (!result.ok) throw new Error(`world: 提交计划失败：${result.problem}`)
   return built
