@@ -141,6 +141,27 @@ window.__ModuleLoader__.load({
       return value
     }
 
+    /**
+     * 读 JSON：空响应或非 JSON 时给出能看懂的话，而不是把 Response.json() 的
+     * 原始报错（Unexpected end of JSON input）直接甩给用户。
+     */
+    async function requestJson(url, options) {
+      const response = await fetch(url, options)
+      const text = await response.text()
+      if (text.trim() === '') {
+        throw new Error(
+          '服务返回了空响应（HTTP ' +
+            response.status +
+            '）：面板路由可能还没注册 —— 到 Plugins 页把插件关掉再打开，或重载后刷新页面',
+        )
+      }
+      try {
+        return JSON.parse(text)
+      } catch (error) {
+        throw new Error('服务返回的不是 JSON（HTTP ' + response.status + '）：' + text.slice(0, 120))
+      }
+    }
+
     function messageOf(error) {
       if (error && typeof error.message === 'string') return error.message
       return String(error)
@@ -610,12 +631,9 @@ window.__ModuleLoader__.load({
         function () {
           if (chosen === null) return undefined
           let alive = true
-          fetch(API + '/projects?workspace=' + encodeURIComponent(chosen), {
+          requestJson(API + '/projects?workspace=' + encodeURIComponent(chosen), {
             headers: { accept: 'application/json' },
           })
-            .then(function (response) {
-              return response.json()
-            })
             .then(function (payload) {
               if (!alive) return
               setProjects({ status: 'ready', payload: payload })
@@ -649,13 +667,10 @@ window.__ModuleLoader__.load({
             return undefined
           }
           let alive = true
-          fetch(
+          requestJson(
             API + '/project?workspace=' + encodeURIComponent(chosen) + '&name=' + encodeURIComponent(selected),
             { headers: { accept: 'application/json' } },
           )
-            .then(function (response) {
-              return response.json()
-            })
             .then(function (payload) {
               if (alive) setDetail({ status: 'ready', payload: payload })
             })
@@ -704,7 +719,7 @@ window.__ModuleLoader__.load({
           if (chosen === null || selected === null) return
           setGateBusy(true)
           setGateResult(null)
-          fetch(API + '/gate', {
+          requestJson(API + '/gate', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
@@ -714,9 +729,6 @@ window.__ModuleLoader__.load({
               reason: gateReason.trim(),
             }),
           })
-            .then(function (response) {
-              return response.json()
-            })
             .then(function (payload) {
               setGateBusy(false)
               if (payload && payload.ok === true) {

@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { join, resolve, sep } from 'node:path'
 
 import { formatStatus } from './lib/format.js'
-import { PANEL_PREFIX, createGateHandler, createPanelApi } from './lib/panel-routes.js'
+import { PANEL_PREFIX, createGateHandler, createPanelApi, registerPanelRoutesOn } from './lib/panel-routes.js'
 import { EVIDENCE_TYPES, createProjectState } from './lib/project-state.js'
 import { createFsStore } from './lib/store.js'
 
@@ -843,9 +843,6 @@ function registerFlowSkills(ctx) {
  * 所以不在 `inject` 里要求它，拿不到就安静地少这一条路由。
  */
 function registerPanelRoutes(ctx, stateAt) {
-  const webServer = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
-  if (!webServer || typeof webServer.register !== 'function') return
-
   const api = createPanelApi({
     // 写路径复用「按显式工作区装配状态机」，不需要会话上下文。
     createState: ({ workspace }) => stateAt(workspace, null),
@@ -854,18 +851,15 @@ function registerPanelRoutes(ctx, stateAt) {
 
   // 读走 resource，写走 handler —— resource 路由只服务 GET/HEAD，
   // 非 GET 会被框架直接回 405，裁决必须自己拥有请求生命周期。
-  const routes = [
+  //
+  // webServer 是可选能力（headless 不装界面），但它**不一定在 apply 时就绪**：
+  // 冷启动时本插件可能先于它激活，直接取会静默少注册三条路由，面板只剩 404
+  // 空响应。延迟注册的细节在 lib/panel-routes.js 里，单独可测。
+  registerPanelRoutesOn(ctx, [
     { kind: 'exact', path: `${PANEL_PREFIX}/projects`, auth: 'anonymous', resource: (request) => api.handle(request) },
     { kind: 'exact', path: `${PANEL_PREFIX}/project`, auth: 'anonymous', resource: (request) => api.handle(request) },
     { kind: 'exact', path: `${PANEL_PREFIX}/gate`, auth: 'anonymous', handler: gate },
-  ]
-
-  for (const route of routes) {
-    ctx.effect(
-      () => webServer.register(route),
-      `project_manager: panel route ${route.path}`,
-    )
-  }
+  ])
 }
 
 /** 还没项目时：把「grill → to-spec → to-tickets」这条流程交出去。 */

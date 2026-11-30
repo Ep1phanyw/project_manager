@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { PANEL_PREFIX, createGateHandler, createPanelApi } from '../lib/panel-routes.js'
+import { PANEL_PREFIX, createGateHandler, createPanelApi, registerPanelRoutesOn } from '../lib/panel-routes.js'
 import { createProjectState } from '../lib/project-state.js'
 import { createFsStore } from '../lib/store.js'
 import { judged } from './fixtures.js'
@@ -348,4 +348,62 @@ test('handler 壳：GET 回 405，跨源写回 403，正文非 JSON 回 400', as
   })
   await handle(broken.req, broken.res)
   assert.equal(broken.res.statusCode, 400)
+})
+
+/** 面板路由的延迟注册：webServer 可能在 apply 之后才就绪。 */
+const ROUTES = [
+  { kind: 'exact', path: `${PANEL_PREFIX}/projects` },
+  { kind: 'exact', path: `${PANEL_PREFIX}/project` },
+  { kind: 'exact', path: `${PANEL_PREFIX}/gate` },
+]
+
+test('冷启动：webServer 还没就绪时先等，就绪后再注册三条路由', () => {
+  const registered = []
+  let pending = null
+  const ctx = {
+    effect: () => {},
+    get: () => undefined,
+    inject: (deps, callback) => {
+      assert.deepEqual(deps, ['webServer'])
+      pending = callback
+    },
+  }
+
+  const outcome = registerPanelRoutesOn(ctx, ROUTES)
+
+  assert.equal(outcome, 'deferred')
+  assert.deepEqual(registered, []) // 服务没就绪，一条都没注册
+
+  const webServer = {
+    register: (route) => {
+      registered.push(route.path)
+      return () => {}
+    },
+  }
+  pending({ webServer, effect: (factory) => { factory() } })
+
+  assert.deepEqual(registered, [ROUTES[0].path, ROUTES[1].path, ROUTES[2].path])
+})
+
+test('没有 inject 的旧上下文：有 webServer 就立刻注册，没有就安静跳过', () => {
+  const registered = []
+  const webServer = {
+    register: (route) => {
+      registered.push(route.path)
+      return () => {}
+    },
+  }
+
+  assert.equal(
+    registerPanelRoutesOn({ effect: (factory) => { factory() }, get: () => webServer }, ROUTES),
+    'immediate',
+  )
+  assert.equal(registered.length, 3)
+
+  assert.equal(registerPanelRoutesOn({ effect: (factory) => { factory() }, get: () => undefined }, ROUTES), 'skipped')
+  assert.equal(registered.length, 3)
+})
+
+test('webServer 在但 register 不像函数时也不炸', () => {
+  assert.equal(registerPanelRoutesOn({ effect: () => {}, get: () => ({}) }, ROUTES), 'skipped')
 })
