@@ -132,7 +132,7 @@
 
 ```text
 .scratch/<项目名>/
-├── project.md        # 目标、阶段、格式版本、审批记录、验收标准指纹、编号登记
+├── project.md        # 目标、阶段、格式版本、审批记录、验收标准指纹、编号登记、契约、检查批准
 ├── acceptance.md     # 逐条验收标准（AC-1、AC-2 …），每条带一个检查
 ├── plan.md           # 部分清单：依赖、文件集、证据类型、覆盖的验收标准
 ├── parts.md          # 每次派分/验收/确认的历史，含检查的原始输出
@@ -218,11 +218,12 @@
 | `lib/documents.js`、`lib/plan-rules.js`、`lib/report-rules.js` | 状态文件的格式、计划规则、回报与理由规则 |
 | `lib/commit.js`、`lib/text.js`、`lib/phases.js` | 落盘接缝、文本工具、阶段枚举 |
 | `lib/decision.js` | 「此刻等用户裁决什么」与收尾验收的进度：判定只在这里 |
-| `lib/panel-*.js` | 面板的只读路由、视图模型与按工作区读取 |
+| `lib/panel-*.js`、`lib/project-reader.js` | 面板的只读路由、视图模型与按工作区读取 |
 | `lib/store.js`、`lib/records.js`、`lib/format.js` | markdown 落盘、记录解析、给人看的渲染 |
 | `lib/checks.js`、`lib/exec.js` | 检查的执行与判定 |
 | `lib/scheduler.js`、`lib/record-writer.js` | 并行调度与串行写记录 |
-| `lib/capabilities.js`、`lib/doctor.js` | 能力探测与自检 |
+| lib/capabilities.js、lib/doctor.js、lib/config.js | 能力探测、自检、配置读取 |
+| `lib/migrate.js`、`lib/fingerprint.js`、`lib/workspace.js`、`lib/git.js`、`lib/skills.js` | 旧格式迁移、契约指纹、工作区调查、越界检查、随包技能 |
 | `skills/` | 随包分发的三个上游技能 |
 | `docs/adr/`、`docs/agents/`、`docs/state-files.md` | 决定记录、仓库约定、状态文件格式 |
 | `test/` | 455 条测试，一个 `node test/run.js` 跑完 |

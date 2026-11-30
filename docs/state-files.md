@@ -1,6 +1,6 @@
 # 状态文件
 
-每个项目一个目录：`.scratch/<项目名>/`，里面五个普通 markdown 文件。写哪几个文件、以什么顺序落盘由 `lib/store.js` 决定；每一行的格式由 `lib/project-state.js`（前三个文件与 `project.md`）、`lib/records.js`（`parts.md` 与 `acceptance-run.md`）决定，读回时按同一套格式解析。
+每个项目一个目录：`.scratch/<项目名>/`，里面五个普通 markdown 文件。写哪几份、以什么顺序落盘由 `lib/commit.js` 决定（它再交给 `lib/store.js` 写文件）；每一行的格式由 `lib/documents.js`（`project.md`、`acceptance.md`、`plan.md` 与验收标准）、`lib/records.js`（`parts.md` 与 `acceptance-run.md`）决定，读回时按同一套格式解析。
 
 ```
 .scratch/<项目名>/

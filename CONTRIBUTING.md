@@ -23,7 +23,7 @@ node scripts/pack-check.js # 打包清单自检
 
 | 文件 | 负责什么 |
 | --- | --- |
-| `index.js` | 宿主半入口：注册命令、把会话接到状态机上（230 行，只剩接线） |
+| `index.js` | 宿主半入口：注册命令与工具、把会话接到状态机上（230 行；工具适配器 `registerTool` 仍在这里） |
 | `lib/command.js` | `/manager` 命令：十三个关键字的分派与回话 |
 | `lib/tool-defs.js` | 七个工具的 schema 与回话（模型看到的契约） |
 | `lib/host.js` | 平台适配器：子对话、git 快照、来源校验、读文件、写日志、面板路由、引导与技能注册 |

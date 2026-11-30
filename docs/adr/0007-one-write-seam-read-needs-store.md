@@ -10,8 +10,8 @@
 ## 决定
 
 - **写**：所有写盘只走 `lib/commit.js` 的 `commit.save(slug, documents)`。它负责渲染（渲染器由创建时注入）、核对文档名、按固定顺序落盘；空写入与不认识的文档名直接抛错。生产代码里不再有第二处 `store.write(`。
-- **读**：`createReadModel({ store })` 是唯一的只读入口，只交回 `status(name)`。写路径的九个注入在它里面被换成**会抛错的桩** —— 读的时候一旦用到，当场炸。`project-reader`（面板）只给 `store`。
-- **接线**：JSON 平台适配器（`lib/host.js`）、工具 schema（`lib/tool-defs.js`）、命令分派（`lib/command.js`）各自独立；`index.js` 只剩接线。
+- **读**：只读路径由 `lib/read-state.js` 的 `createReader({ store, … })` 装配，`project-reader`（面板）只给 `store`。写路径的注入在这里根本拿不到 —— 不是靠会抛错的桩防守，是结构上没有这条路。
+- **接线**：平台适配器（子对话、git 快照、面板路由、技能注册、引导）在 `lib/host.js`，工具 schema 在 `lib/tool-defs.js`，命令分派在 `lib/command.js`；`index.js` 只剩接线与工具适配。
 
 ## 考虑过的选项
 
@@ -23,7 +23,7 @@
 
 - 想加「原子替换 / 写前校验 / 失败重试」，只改 `lib/commit.js` 一处；但要记住：它保证的是**顺序**（存在标记最后写），**不是事务性** —— 五个文件仍可能只写了一半。
 - 读路径的依赖被钉成一个：`store`。将来 `load()` 用到新的注入，会先在测试里炸（`test/read-model.test.js` 与那条「只给 store」的用例）。
-- 编解码仍住在 `lib/project-state.js`（它是 2965 行的最大一块）。把 `load()` 抽成独立读模块的前提是先搬编解码 —— 那是下一刀，不是这一刀。
+- 编解码住在 `lib/documents.js`，读路径住在 `lib/read-state.js`，状态机因此从 2965 行降到 1632 行。下一步是让状态机消费自己算出的裁决（见第二轮复盘）。
 - 测试从「各自搭世界」开始收口：新测试用 `test/world.js`，老测试按需迁移。
 
 ## 相关的决定
