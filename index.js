@@ -1,29 +1,35 @@
 /**
  * dsh-project-manager-plugin — 项目编排插件的宿主半侧入口。
  *
- * 模型开车：这里只提供工具与命令，驾驶由主对话自己做。
- * 状态落在会话工作区的 `.scratch/` 下，是普通 markdown。
+ * 这里只做三件事：注册命令与工具、写它们的 schema、把会话接到状态机上。
+ * 跟 DSH 打交道的平台适配器全在 `lib/host.js`；状态机在 `lib/project-state.js`。
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
-import { join, resolve, sep } from 'node:path'
+import { join } from 'node:path'
 
-import { formatStatus } from './lib/format.js'
-import { PANEL_PREFIX, createAwaitingApi, createDiagApi, createGateHandler, createPanelApi, registerPanelRoutesOn } from './lib/panel-routes.js'
+import { formatStatus, formatBlockReport } from './lib/format.js'
+import {
+  bootstrap,
+  childRunner,
+  originChecker,
+  readWorkspaceFile,
+  registerFlowSkills,
+  registerPanelRoutes,
+  shadowedSkills,
+  snapshotter,
+  writeProjectLog,
+} from './lib/host.js'
 import { createProjectState } from './lib/project-state.js'
-import { createProjectReader } from './lib/project-reader.js'
 import { createFsStore } from './lib/store.js'
 
-import { formatBlockReport } from './lib/format.js'
 import { readEvidenceTypes, readParallelLimit, readPreRun, readSnapshotMode } from './lib/config.js'
-import { describeCapabilities, canDispatch, detectCapabilities, subagentsOf } from './lib/capabilities.js'
+import { describeCapabilities, detectCapabilities, subagentsOf } from './lib/capabilities.js'
 import { createFingerprinter } from './lib/fingerprint.js'
-import { FLOW, flowBrief, flowSkillRegistrations, readSkill } from './lib/skills.js'
+import { FLOW, flowSkillRegistrations, readSkill } from './lib/skills.js'
 import { strayChanges } from './lib/git.js'
 import { runCommandCapture } from './lib/exec.js'
 import { detectDshVersion, detectExpectedRange, formatDoctorReport } from './lib/doctor.js'
-import { surveyWorkspace, workspaceContext } from './lib/workspace.js'
+import { workspaceContext } from './lib/workspace.js'
 
 export const name = 'dsh-project-manager-plugin'
 
@@ -55,33 +61,6 @@ const MIGRATE_KEYWORD = 'migrate'
 const CONTRACT_KEYWORD = 'contract'
 const APPROVE_CRITERIA_KEYWORD = 'approve-criteria'
 
-/** 子对话必须按这个形状回报，所以回报不靠解析自由文本。 */
-const REPORT_SCHEMA = {
-  type: 'object',
-  properties: {
-    status: {
-      type: 'string',
-      enum: ['done', 'needs-user-verification', 'blocked'],
-      description: '这一部分的结果',
-    },
-    summary: { type: 'string', description: '一两句话说明做了什么、结果如何' },
-    evidence: {
-      type: 'array',
-      items: { type: 'string' },
-      description:
-        '可复现的证据。每条以证据类型开头，例如「test：node --test 全绿」「command：ls 输出」；报完成时至少要有一条是这部分要求的类型',
-    },
-    blockedReason: { type: 'string', description: '仅当 status 为 blocked 时必填：需要用户提供什么' },
-    blockedCondition: {
-      type: 'string',
-      enum: ['repeated-failure', 'missing-user-input', 'criteria-change'],
-      description:
-        '仅当 status 为 blocked 时必填：阻塞属于哪一种情形。repeated-failure 由插件自己数，不要自己声称',
-    },
-  },
-  required: ['status', 'summary', 'evidence'],
-  additionalProperties: false,
-}
 
 /** 两个工具的结果形状一致：一句给人看的话。 */
 const TEXT_OUTPUT = {
@@ -704,282 +683,4 @@ function registerTool(ctx, stateFor, { name, description, parameters, run }) {
       }),
     `project_manager: ${name} tool`,
   )
-}
-
-/**
- * 起一个独立上下文的子对话去做一个部分。
- *
- * provider `spawn` 不继承父会话的上下文 —— 这正是「子对话只看得到这一部分」
- * 的实现方式。结果靠 outputSchema 校验过的结构化对象拿回来，不解析自由文本。
- */
-function childRunner(ctx, parent, workspace) {
-  return async ({ part, prompt, signal }) => {
-    if (!parent) return { ok: false, problem: '没有会话上下文，起不了子对话' }
-
-    // 子对话能力是软依赖：运行时探测，缺了就明说，不假装在跑。
-    if (!canDispatch(ctx)) {
-      return { ok: false, problem: '本环境没有子对话能力：可以规划与看状态，但派分跑不了' }
-    }
-    const subagents = subagentsOf(ctx)
-
-    const activation = await subagents.startActivation({
-      provider: 'spawn',
-      label: `project_manager ${part.id}`,
-      prompt: [{ type: 'text', text: prompt }],
-      parent,
-      cwd: workspace,
-      signal,
-      delivery: 'parent',
-      outputSchema: REPORT_SCHEMA,
-    })
-
-    try {
-      const result = await activation.result
-      const report = readReport(result)
-      if (!report) {
-        const reason = result?.stopReason ?? '未知'
-        return { ok: false, problem: `子对话没有按约定回报（stopReason: ${reason}）` }
-      }
-      return { ok: true, report, sessionId: String(activation.childId ?? '') }
-    } catch (error) {
-      return { ok: false, problem: error instanceof Error ? error.message : String(error) }
-    } finally {
-      try {
-        await activation.dispose?.()
-      } catch {
-        // 已经结束的激活无需再清理
-      }
-    }
-  }
-}
-
-/**
- * 验收通过后给工作区打一个 git 快照，留一个能回去的点。
- *
- * 默认只提交这个部分声明的文件 —— 在别人的仓库里 `add -A` 会把无关的活
- * 一起卷进去。要提交整个工作区得显式配置 `snapshot: all`。
- * 用 stdio:'ignore' 是因为这个沙箱不允许抓子进程的 stdout。
- */
-function snapshotter(workspace, mode) {
-  return ({ part } = {}) => {
-    if (!existsSync(join(workspace, '.git'))) {
-      return { ok: false, problem: '工作区不是 git 仓库，没有打快照' }
-    }
-
-    const files = part?.files ?? []
-    if (mode !== 'all' && files.length === 0) {
-      return { ok: false, problem: '这个部分没有声明文件，没东西可提交' }
-    }
-
-    const message = `project_manager: ${part?.id ?? '?'} 完成 — ${part?.title ?? ''}`.trim()
-    const addArgs =
-      mode === 'all'
-        ? ['-C', workspace, 'add', '-A']
-        : ['-C', workspace, 'add', '--', ...files]
-
-    try {
-      execFileSync('git', addArgs, { stdio: 'ignore' })
-      execFileSync('git', ['-C', workspace, 'commit', '--quiet', '-m', message], {
-        stdio: 'ignore',
-      })
-      return { ok: true, message, mode }
-    } catch {
-      return { ok: false, problem: 'git 提交没成功（可能没有改动、路径不存在，或钩子报错）' }
-    }
-  }
-}
-
-/** 一个部分的来源，必须真的能在 .scratch/<项目>/issues/ 里找到。 */
-function originChecker(workspace) {
-  return (originId, slug) => {
-    const dir = join(workspace, '.scratch', slug, 'issues')
-
-    try {
-      if (!existsSync(dir)) return false
-      return readdirSync(dir).some(
-        (name) => name === `${originId}.md` || name.startsWith(`${originId}-`),
-      )
-    } catch {
-      // 读不动就当找不到：报「来源找不到」比抛一个 fs 错误更可读。
-      return false
-    }
-  }
-}
-
-/**
- * 验收里的产物检查要读文件：只允许读工作区里的东西，读不到就是「不在」。
- * 路径越界按读不到处理，不抛错、也不悄悄读到工作区外面去。
- */
-function readWorkspaceFile(workspace, path) {
-  const root = resolve(workspace)
-  const absolute = resolve(root, path)
-
-  if (absolute !== root && !absolute.startsWith(root + sep)) return null
-
-  try {
-    return readFileSync(absolute, 'utf8')
-  } catch {
-    return null
-  }
-}
-
-/**
- * 契约文件的指纹：内容变了指纹就变。读不到、或路径越界，都按「没有」处理 ——
- * 那会让验收停下，而不是悄悄放过。
- */
-/** 检查的完整输出另存一份：记录里只留尾巴，事后要能翻全文。 */
-function writeProjectLog(workspace, slug, name, text) {
-  const dir = join(workspace, '.scratch', slug, 'logs')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, name), String(text ?? ''), 'utf8')
-}
-
-/**
- * 把随包分发的三个工程技能注册进技能目录。
- *
- * 用原名注册：同名时谁赢由 skills 服务的分层顺序决定（project > runtime > user），
- * 若用户自己装了同名技能且排在前面，效果是模型照样能按原名调用。
- */
-function registerFlowSkills(ctx) {
-  const skills = typeof ctx.get === 'function' ? ctx.get('skills') : undefined
-  if (!skills || typeof skills.register !== 'function') return
-
-  for (const skill of flowSkillRegistrations()) {
-    // 一个技能注册不上，不该把整个插件拖下水 —— DSH 是「一个插件加载失败，
-    // 整条启动链就退出」的。技能名不合规那次已经真实发生过。
-    try {
-      ctx.effect(() => skills.register(skill), `project_manager: ${skill.name} skill`)
-    } catch {
-      continue
-    }
-  }
-}
-
-/**
- * 给项目面板挂只读数据路由。
- *
- * `webServer` 是可选能力：没有它的组合（headless）不装界面，也不该因此起不来。
- * 所以不在 `inject` 里要求它，拿不到就安静地少这一条路由。
- */
-function registerPanelRoutes(ctx, stateAt) {
-  const api = createPanelApi({
-    // 写路径复用「按显式工作区装配状态机」，不需要会话上下文。
-    createState: ({ workspace }) => stateAt(workspace, null),
-  })
-  const gate = createGateHandler(api)
-  const diag = createDiagApi()
-
-  // 侧栏提示点的全局扫描：宿主知道所有工作区（注册表），浏览器半不必自己找。
-  const awaiting = createAwaitingApi({
-    listWorkspaces: () => {
-      const registry = typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined
-      // 没有注册表就返回 null：路由会据此告诉浏览器「这条我答不了」。
-      return typeof registry?.list === 'function' ? registry.list() : null
-    },
-    waitingInWorkspace: (workspace) => {
-      const list = createProjectReader({ workspace }).list()
-      return (
-        list.ok === true &&
-        (list.projects ?? []).some((row) => row.ok === true && row.waiting === true)
-      )
-    },
-  })
-
-  // 读走 resource，写走 handler —— resource 路由只服务 GET/HEAD，
-  // 非 GET 会被框架直接回 405，裁决必须自己拥有请求生命周期。
-  //
-  // webServer 是可选能力（headless 不装界面），但它**不一定在 apply 时就绪**：
-  // 冷启动时本插件可能先于它激活，直接取会静默少注册三条路由，面板只剩 404
-  // 空响应。延迟注册的细节在 lib/panel-routes.js 里，单独可测。
-  registerPanelRoutesOn(ctx, [
-    { kind: 'exact', path: `${PANEL_PREFIX}/projects`, auth: 'anonymous', resource: (request) => api.handle(request) },
-    { kind: 'exact', path: `${PANEL_PREFIX}/project`, auth: 'anonymous', resource: (request) => api.handle(request) },
-    { kind: 'exact', path: `${PANEL_PREFIX}/awaiting`, auth: 'anonymous', resource: (request) => awaiting.handle(request) },
-    { kind: 'exact', path: `${PANEL_PREFIX}/diag`, auth: 'anonymous', resource: (request) => diag.handle(request) },
-    { kind: 'exact', path: `${PANEL_PREFIX}/gate`, auth: 'anonymous', handler: gate },
-  ])
-}
-
-/** 还没项目时：把「grill → to-spec → to-tickets」这条流程交出去。 */
-async function bootstrap(ctx, invocation) {
-  const workspace = await ctx.workingDirectory.ensure(invocation.agent)
-  const survey = surveyWorkspace(workspace)
-
-  const brief = flowBrief()
-  const nudged = await nudgeSession(ctx, invocation.agent, brief, invocation.signal)
-  const shadowed = await shadowedSkills(ctx)
-
-  const header = nudged.ok
-    ? '还没有项目。这条流程已经排进本会话，主对话接下来会按顺序开始访谈。'
-    : `还没有项目。流程在下面；自动排进会话失败了（${nudged.reason}）—— 你回一句「开始」，我就照它做。`
-
-  // 半成品工作区：先理解现状，再谈还缺什么。
-  const brownfield = survey.hasWork
-    ? [
-        '',
-        `这个工作区**不是空的**（顶层有：${survey.top.join('、')}）。`,
-        '所以在动手之前先做一件事：**读懂它现在是什么**。',
-        '  - 读 README、GLOSSARY、docs/adr、入口文件与构建配置；',
-        '  - 产出一段「现状摘要」：已经做了什么、用了哪些约定、哪些地方不能动；',
-        '  - 这份摘要要成为后面访谈的基础 —— 问「还差什么」，而不是「你想做什么」。',
-      ].join('\n')
-    : ''
-
-  const warning =
-    shadowed.length === 0
-      ? ''
-      : `\n\n注意：本机 ~/.agents/skills/ 里已装同名技能（${shadowed.join('、')}），它们是「只给用户」的，模型调不到。` +
-        `这几步请用工具 ${TOOL_FLOW_SKILL} 取正文（它本地优先、包里兜底），不要指望能直接调用同名技能。`
-
-  return { kind: 'success', text: `${header}${brownfield}${warning}\n\n${brief}` }
-}
-
-/** 有哪些技能被本机同名的「只给用户」条目盖住了。 */
-async function shadowedSkills(ctx) {
-  const skills = typeof ctx.get === 'function' ? ctx.get('skills') : undefined
-  if (!skills || typeof skills.list !== 'function') return []
-
-  try {
-    const list = await skills.list({})
-    const byName = new Map(list.map((entry) => [entry.name, entry]))
-
-    return FLOW.map((skill) => skill.name).filter((name) => {
-      const entry = byName.get(name)
-      return entry !== undefined && entry.invocation?.modelInvocable === false
-    })
-  } catch {
-    return []
-  }
-}
-
-/** 给当前会话排一条消息，让它真的动起来。失败时把原因带回去，不静默。 */
-async function nudgeSession(ctx, agent, text, signal) {
-  try {
-    const controller = ctx.get('sessionController')
-    if (!controller) return { ok: false, reason: '拿不到 sessionController 服务' }
-    if (typeof controller.prompt !== 'function') {
-      return { ok: false, reason: 'sessionController 上没有 prompt 方法' }
-    }
-
-    // prompt(request, signal) —— 漏传 signal 会在内部 throwIfAborted 上炸。
-    const usable = signal ?? new AbortController().signal
-
-    await controller.prompt(
-      {
-        requestId: `project_manager-flow-${Date.now()}`,
-        sessionId: agent.id,
-        mode: 'queue',
-        content: [{ type: 'text', text }],
-      },
-      usable,
-    )
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) }
-  }
-}
-
-/** 回报只认 outputSchema 校验过的结构化对象；拿不到就是没按约定回报。 */
-function readReport(result) {
-  return result?.structured && typeof result.structured === 'object' ? result.structured : null
 }
