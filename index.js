@@ -11,7 +11,7 @@ import { join, resolve, sep } from 'node:path'
 
 import { formatStatus } from './lib/format.js'
 import { PANEL_PREFIX, createAwaitingApi, createDiagApi, createGateHandler, createPanelApi, registerPanelRoutesOn } from './lib/panel-routes.js'
-import { EVIDENCE_TYPES, createProjectState } from './lib/project-state.js'
+import { createProjectState } from './lib/project-state.js'
 import { createProjectReader } from './lib/project-reader.js'
 import { createFsStore } from './lib/store.js'
 
@@ -318,6 +318,11 @@ export function apply(ctx, config) {
                 items: { type: 'string' },
                 description: '这部分对应哪几条验收标准（编号，如 AC-1）：每条标准都得有部分管',
               },
+              origin: {
+                type: 'string',
+                description:
+                  '可选：这个部分来自 .scratch/<项目名>/issues/ 下的哪份文件（文件名去掉 .md 与编号后缀），必须真的存在',
+              },
             },
             required: ['title', 'files', 'evidence', 'covers'],
             additionalProperties: false,
@@ -360,7 +365,9 @@ export function apply(ctx, config) {
         const stray =
           one.stray?.length > 0
             ? `\n  注意：改到了声明之外的文件 —— ${one.stray.join('、')}`
-            : ''
+            : one.strayUnchecked
+              ? '\n  注意：越界改动没查成（不是 git 仓库，或 git 跑不起来）—— 那是「没查」，不是「没越界」'
+              : ''
         return `部分 ${one.part.id}「${one.part.title}」第 ${one.attempt} 次回报：${one.report.status}。${one.report.summary}${stray}`
       })
 
@@ -627,11 +634,16 @@ export function apply(ctx, config) {
           if (keyword === DECLINE_KEYWORD) {
             // 打回到「部分」还是「收尾验收」，由状态机的裁决决定：命令只转发，不重写回退。
             const loaded = state.status(targeted)
-            const no = loaded.ok ? loaded.project.decision?.actions?.no : null
+            const decision = loaded.ok ? loaded.project.decision : null
+            const no = decision?.actions?.no ?? null
             if (!no) {
+              // 状态坏了（例如多个部分同时待确认）时没有动作可用：
+              // 把宿主那句原话交回去，别吞成「没有等你打回的东西」。
               return {
                 kind: 'error',
-                text: loaded.ok ? '现在没有等你打回的东西。' : loaded.problem,
+                text: loaded.ok
+                  ? decision?.problem || '现在没有等你打回的东西。'
+                  : loaded.problem,
               }
             }
 

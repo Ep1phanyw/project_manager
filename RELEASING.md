@@ -60,7 +60,7 @@ npm 发布**不是收录前提**，但发布后市场能显示下载量、安装
 
 ```
 node scripts/check.js     # 21 个模块都能加载
-node test/run.js          # 385 条用例
+node test/run.js          # 412 条用例
 node scripts/pack-check.js # 打包清单自检
 ```
 
@@ -70,8 +70,9 @@ node scripts/pack-check.js # 打包清单自检
 npm pack --dry-run
 ```
 
-确认列表里**没有** `test/`、`scripts/`、`.scratch/`、`docs/` —— 包的内容应该只有
-`index.js`、`client.js`、`lib/`、`skills/`、`cordis.patch.yml`、`LICENSE`、`THIRD-PARTY-NOTICES.md`。
+确认列表里**没有** `test/`、`scripts/`、`.scratch/`、`docs/` —— 包的内容就是
+`index.js`、`client.js`、`lib/`、`skills/`、`cordis.patch.yml`、`LICENSE`、`THIRD-PARTY-NOTICES.md`，
+再加上 npm 无论如何都会带上的 `package.json` 与 `README.md`（所以列表里比上面多两项是正常的）。
 
 ## 3. 版本
 
@@ -79,7 +80,7 @@ npm pack --dry-run
 
 ## 4. CI
 
-`.github/workflows/ci.yml` 在 push 与 PR 上跑 Node 22 与 24，三个检查同上。**已实际跑过且全绿**（2026-11-25 的 5 次 push 都是 success）。
+`.github/workflows/ci.yml` 在 PR 与 push 到 `main`/`master` 时跑 Node 22 与 24，三个检查同上。**已实际跑过且全绿**（2026-11-25 的 5 次 push 都是 success）。
 
 ## 5. 发版（需要 npm 凭据，人来做）
 

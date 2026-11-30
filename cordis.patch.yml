@@ -10,7 +10,14 @@
 #   evidenceTypes: [review, screenshot, manual]
 #     在默认的 test / build / command / artifact 之外再加证据类型。
 #
-# 也可以只写环境变量 DSH_MANAGER_SNAPSHOT=off（配置优先）。
+#   preRun: false
+#     批准时要不要先把检查跑一遍（默认开；写 false / 'off' / 0 / no 都算关）。
+#
+#   parallel: 3
+#     一次最多派几个部分。默认 3，硬顶 8，且不超过平台剩余名额。
+#
+# 也可以只写环境变量（配置优先，配置里留空等于没写）：
+#   DSH_MANAGER_SNAPSHOT / DSH_MANAGER_PRERUN / DSH_MANAGER_PARALLEL
 #
 # 例：
 # - insert:

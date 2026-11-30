@@ -52,7 +52,7 @@
 - **入口**：侧栏「项目面板」（图标在「自动化任务」之后）；顶部可切换工作区，默认取最近有活动的那个。
 - **能做什么**：看项目列表与详情（阶段、目标、验收标准及其检查与覆盖、部分状态与重试次数、审批历史、收尾验收）；批准计划、解除卡住的部分（阻塞或中断）、确认判断型部分、确认收尾验收，以及前三处对应的「打回」（打回必须写理由，解除要写一句怎么处理的）；有东西等你裁决时侧栏图标上有一个小圆点。
 - **不能做什么**：另外 7 个动作（`abandon`、`criteria`、`contract`、`approve-criteria`、`migrate`，加上 `status` 与 `doctor` 两个查看入口）仍只在 `/manager` 里；面板不派分、不验收、不判断状态迁移。
-- **数据从哪来**：宿主半在本机 GUI 服务器上注册只读路由 `/manager-panel/projects`、`/manager-panel/project`，裁决走 `POST /manager-panel/gate`（只认同源请求）；每 2 秒轮询、窗口聚焦即刷、可手动刷新；刷新失败时保留上一次内容并标注可能已过期。
+- **数据从哪来**：宿主半在本机 GUI 服务器上注册只读路由 `/manager-panel/projects`、`/manager-panel/project`、`/manager-panel/awaiting`（哪些工作区有东西在等）、`/manager-panel/diag`（浏览器半自检，排查用），裁决走 `POST /manager-panel/gate`（只认同源请求）；面板每 2 秒轮询、窗口聚焦即刷、可手动刷新；刷新失败时保留上一次内容并标注可能已过期。
 - **提示点是全局的**：侧栏图标上的小圆点不再需要你打开面板 —— 插件在后台每 5 秒问一次宿主「哪些工作区有项目在等用户」（宿主从工作区注册表取清单，不用浏览器猜），任何工作区有东西在等就亮；工作区下拉里，在等的那个工作区名字右边也有一个点，方便你直接找过去。项目列表里，有东西在等的项目同样标出来，并写清是哪一种裁决（待批准计划 / 待解除 / 待确认 / 待收尾确认）。
 - **安装**：客户端半随包分发（`package.json` 的 `exports["./client"]` 与 `dsh.client`），装好 bundle 后刷新页面即可，不需要额外配置。
 
@@ -218,7 +218,7 @@
 | `lib/capabilities.js`、`lib/doctor.js` | 能力探测与自检 |
 | `skills/` | 随包分发的三个上游技能 |
 | `docs/adr/`、`docs/agents/`、`docs/state-files.md` | 决定记录、仓库约定、状态文件格式 |
-| `test/` | 385 条测试，一个 `node test/run.js` 跑完 |
+| `test/` | 412 条测试，一个 `node test/run.js` 跑完 |
 | `.github/workflows/ci.yml` | Node 22 与 24 上的三项检查 |
 
 </details>

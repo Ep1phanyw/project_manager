@@ -28,7 +28,16 @@ for (const entry of files) {
 }
 
 // 这些是运行时必需的，漏一个别人装上就跑不起来。
-for (const required of ['index.js', 'cordis.patch.yml', 'LICENSE', 'THIRD-PARTY-NOTICES.md']) {
+// `lib` 与 `skills` 是目录：漏了它们，状态机或三个技能整段消失。
+for (const required of [
+  'index.js',
+  'client.js',
+  'lib',
+  'skills',
+  'cordis.patch.yml',
+  'LICENSE',
+  'THIRD-PARTY-NOTICES.md',
+]) {
   if (!files.includes(required)) problems.push(`files 里缺「${required}」`)
 }
 
@@ -36,6 +45,28 @@ for (const required of ['index.js', 'cordis.patch.yml', 'LICENSE', 'THIRD-PARTY-
 if (pkg.main && !files.includes(pkg.main)) {
   problems.push(`main 指向「${pkg.main}」，但它不在 files 里`)
 }
+
+// exports / dsh 指向的东西必须真的存在、而且真的会被打包：
+// 否则包能装上，但浏览器半或补丁文件根本不在包里。
+const packed = (rel) =>
+  files.includes(rel) || rel === 'package.json' || files.some((entry) => rel.startsWith(`${entry}/`))
+
+for (const [key, target] of Object.entries(pkg.exports ?? {})) {
+  const rel = String(target).replace(/^\.\//, '')
+  if (!existsSync(join(root, rel))) problems.push(`exports["${key}"] 指向「${rel}」，但文件不存在`)
+  else if (!packed(rel)) problems.push(`exports["${key}"] 指向「${rel}」，但它不会被写进包里`)
+}
+
+const patch = pkg.dsh?.bundle?.patch
+if (!patch) {
+  problems.push('package.json 缺 dsh.bundle.patch —— 插件不会被挂进配置树')
+} else {
+  const rel = String(patch).replace(/^\.\//, '')
+  if (!existsSync(join(root, rel))) problems.push(`dsh.bundle.patch 指向「${rel}」，但文件不存在`)
+  else if (!packed(rel)) problems.push(`dsh.bundle.patch 指向「${rel}」，但它不会被写进包里`)
+}
+
+if (!pkg.dsh?.client) problems.push('package.json 缺 dsh.client —— 浏览器半不会被加载')
 
 // engines.dsh 钉死成精确版本会让别人装不上 —— 回归守卫。
 const dsh = pkg.engines?.dsh ?? ''

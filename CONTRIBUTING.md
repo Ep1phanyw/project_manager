@@ -23,16 +23,21 @@ node scripts/pack-check.js # 打包清单自检
 
 | 文件 | 负责什么 |
 | --- | --- |
-| `index.js` | 宿主半侧入口：登记命令与工具 |
+| `index.js` | 宿主半入口：登记命令与工具、九个平台适配器 |
+| `client.js` | 浏览器半：项目面板（手写、零构建） |
 | `lib/project-state.js` | 状态机与校验器（本项目的心脏） |
+| `lib/decision.js` | 「此刻等用户裁决什么」与收尾进度：判定只在这里 |
 | `lib/store.js` | markdown 落盘 |
 | `lib/format.js` | 给人看的排版 |
+| `lib/panel-data.js`、`lib/panel-routes.js`、`lib/project-reader.js` | 面板的视图模型、路由、按工作区读取 |
 | `lib/skills.js` | 三个随包分发的技能 |
-| `lib/records.js` | 部分记录的渲染与解析 |
-| `lib/config.js` | 配置读取（快照模式、证据类型） |
-| `lib/exec.js` | 跑核对命令并取回输出 |
-| `lib/git.js` | 越界改动检查 |
-| `lib/workspace.js` | 判断工作区是不是空的 |
+| `lib/records.js`、`lib/record-writer.js` | 部分记录的编解码与串行写入 |
+| `lib/checks.js`、`lib/exec.js` | 检查的执行与判定 |
+| `lib/scheduler.js` | 并行派分的判断 |
+| `lib/migrate.js`、`lib/fingerprint.js` | 旧格式迁移、契约文件指纹 |
+| `lib/capabilities.js`、`lib/doctor.js`、`lib/config.js`、`lib/workspace.js`、`lib/git.js` | 能力探测、自检、配置、工作区调查、越界检查 |
+
+其余都在 `lib/` 下按名字自解释；`node scripts/check.js` 会把宿主半的每个模块都加载一遍。
 
 ## 测试的写法
 

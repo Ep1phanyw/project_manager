@@ -231,7 +231,20 @@ test('收尾验收的五种进度：未到、待跑、等确认、被打回、�
 
   state.acceptRun({ summary: '重跑过了', evidence: ['node test/run.js 通过'] })
   state.acceptProject({ by: 'user' })
-  assert.equal(state.status().project.acceptanceStage.state, 'done')
+  const done = state.status().project.acceptanceStage
+  assert.equal(done.state, 'done')
+  // 摘要要是被确认的那次运行，不是「用户确认」这条裁决的理由。
+  assert.equal(done.summary, '重跑过了')
+})
+
+test('放弃的项目不再给出裁决：点下去只会被拒', () => {
+  const { state } = approved()
+
+  assert.equal(state.abandonProject({ by: 'user', reason: '不做了' }).ok, true)
+
+  const { project } = state.status()
+  assert.equal(project.decision.kind, null)
+  assert.equal(project.acceptanceStage.state, 'none')
 })
 
 // ── 两个展示面说的是同一件事 ──────────────────────────────

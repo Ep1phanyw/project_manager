@@ -134,12 +134,14 @@ test('越界检查查不了时，记成「没查成」而不是「没越界」',
   for (const strayCheck of [() => null, () => { throw new Error('git 不在') }]) {
     const { state } = setup({ strayCheck })
 
-    await state.dispatchNext({})
+    const dispatched = await state.dispatchNext({})
     const { project } = state.status()
     const latest = project.records.at(-1)
 
     assert.equal(latest.strayUnchecked, true)
     assert.deepEqual(latest.stray, [])
+    // 派分结果也要说：模型看到的不能只是「没越界」。
+    assert.equal(dispatched.strayUnchecked, true)
     // 状态文本也要说：查不了和干净不能长得一样。
     assert.match(formatStatus(project), /没查成/)
   }

@@ -1,12 +1,11 @@
 ---
 name: to-spec
 description: "Turn the current conversation into a spec and publish it to the project issue tracker: no interview, just synthesis of what you've already discussed."
-disable-model-invocation: true
 ---
 
 This skill takes the current conversation context and codebase understanding and produces a spec. Do NOT interview the user; just synthesize what you already know.
 
-The issue tracker and triage label vocabulary should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
+The issue tracker is this repo's own convention: one feature per directory, spec at `.scratch/<feature>/spec.md`, tickets at `.scratch/<feature>/issues/NN-<slug>.md` with a `Status:` line. If `AGENTS.md` or `docs/agents/issue-tracker.md` exists, follow it; otherwise create `.scratch/<feature>/` yourself and use `ready-for-agent` / `in-progress` / `in-review` / `done` as the status values.
 
 ## Process
 

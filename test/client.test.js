@@ -75,15 +75,6 @@ test('切项目之后，上一个项目的详情不算「本项目的」', () =>
 
 // ── 提示点 ────────────────────────────────────────────────
 
-test('侧栏提示点只看「裁决非空」', () => {
-  assert.equal(pure.waitingIn({ decision: { kind: 'approve-plan' } }), true)
-  assert.equal(pure.waitingIn({ decision: { kind: 'unblock' } }), true)
-  assert.equal(pure.waitingIn({ decision: { kind: null, alsoWaiting: 0 } }), false)
-  assert.equal(pure.waitingIn({ decision: { kind: null, problem: '记录坏了' } }), false)
-  assert.equal(pure.waitingIn({ decision: null }), false)
-  assert.equal(pure.waitingIn(null), false)
-})
-
 // ── 裁决的身份 ────────────────────────────────────────────
 
 test('同一份裁决身份相同；换一份（哪怕同类）身份就变', () => {
@@ -148,6 +139,53 @@ test('列表上写清「等的是哪一种裁决」：一个点看不出区别',
   assert.equal(pure.waitingLabel('以后新加的'), '待处理')
   assert.equal(pure.waitingLabel(null), '')
   assert.equal(pure.waitingLabel(undefined), '')
+})
+
+// ── 浏览器适配层要认得宿主真给的裁决形状 ──────────────────
+
+test('宿主真算出来的裁决，喂给卡片适配层不炸、也不掉', async () => {
+  const { openDecision } = await import('../lib/decision.js')
+
+  const cases = [
+    { project: { phase: 'awaiting-approval', approved: false }, kind: 'approve-plan' },
+    {
+      project: {
+        phase: 'executing',
+        approved: true,
+        parts: [{ id: 'P1', title: '甲' }],
+        records: [{ partId: 'P1', status: 'blocked', blockedReason: '缺 key' }],
+      },
+      kind: 'unblock',
+    },
+    {
+      project: {
+        phase: 'executing',
+        approved: true,
+        parts: [{ id: 'P1', title: '甲' }],
+        records: [{ partId: 'P1', status: 'needs-user-verification', summary: '看眼' }],
+      },
+      kind: 'confirm-part',
+    },
+    {
+      project: {
+        phase: 'acceptance',
+        approved: true,
+        allPartsVerified: true,
+        acceptancePending: true,
+        acceptanceRun: [{ status: 'needs-user-verification', summary: '跑过了', evidence: [] }],
+      },
+      kind: 'confirm-acceptance',
+    },
+  ]
+
+  for (const item of cases) {
+    const decision = openDecision(item.project)
+    assert.equal(decision.kind, item.kind, '宿主算出来的 kind 要对得上')
+    const spec = pure.gateSpec({ decision: decision })
+    assert.ok(spec, `${item.kind} 必须能画出一张卡`)
+    assert.equal(spec.key, pure.decisionKey(decision))
+    assert.equal(typeof spec.title, 'string')
+  }
 })
 
 // ── 裁决卡片 ──────────────────────────────────────────────

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -73,6 +73,39 @@ test('/manager 在还没有项目时给出建项目的流程，而不是一句�
       assert.match(result.text, /grill-with-docs/)
       assert.match(result.text, /manager_plan/)
     }
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('计划里的「来源」能传进来、要真的存在、并写进 plan.md', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const { tools } = install(workspace.dir)
+    const start = tools.find((tool) => tool.name === 'manager_start')
+    const plan = tools.find((tool) => tool.name === 'manager_plan')
+
+    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent: {} })
+    const issues = join(workspace.dir, '.scratch', 'demo', 'issues')
+    mkdirSync(issues, { recursive: true })
+    writeFileSync(join(issues, '01-do-login.md'), '# 做登录\n', 'utf8')
+
+    const part = { title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }
+
+    // 工具 schema 里必须有 origin，否则模型永远写不进「来源」。
+    const params = plan.parameters.properties.parts.items.properties
+    assert.ok(params.origin, 'manager_plan 的部分要接受 origin')
+
+    await plan.execute({ parts: [{ ...part, origin: '01-do-login' }] }, { agent: {} })
+    assert.match(
+      readFileSync(join(workspace.dir, '.scratch', 'demo', 'plan.md'), 'utf8'),
+      /- 来源：01-do-login/,
+    )
+
+    await assert.rejects(
+      plan.execute({ parts: [{ ...part, origin: '不存在的' }] }, { agent: {} }),
+      /来源/,
+    )
   } finally {
     workspace.cleanup()
   }

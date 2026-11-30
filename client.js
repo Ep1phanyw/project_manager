@@ -537,11 +537,6 @@ window.__ModuleLoader__.load({
       return selected !== null && selected !== undefined && payload.project.slug === selected
     }
 
-    /** 侧栏提示点的判据：宿主的裁决非空 —— 阻塞与中断也算在里面。 */
-    function waitingIn(payload) {
-      return payload != null && payload.decision != null && payload.decision.kind !== null
-    }
-
     /** 四种裁决的文案。判定不在浏览器里：宿主算好 decision，这里只翻成话。 */
     const GATE_COPY = {
       'approve-plan': { title: '等你批准计划', yesLabel: '同意，开始执行', noLabel: '打回' },
@@ -598,6 +593,8 @@ window.__ModuleLoader__.load({
         key: key,
         title: title,
         text: gateText(decision),
+        // 同时还有别的事在等：说一句，别让人以为点完这张就没事了。
+        alsoWaiting: typeof decision.alsoWaiting === 'number' ? decision.alsoWaiting : 0,
         evidence: decision.evidence || [],
         candidates: decision.candidates || null,
         yesLabel: copy.yesLabel,
@@ -701,6 +698,9 @@ window.__ModuleLoader__.load({
         { className: 'pp-card pp-gate' },
         h('h2', { className: 'pp-section', style: { marginTop: 0 } }, spec.title),
         h('p', { className: 'pp-text' }, spec.text),
+        spec.alsoWaiting > 0
+          ? h('p', { className: 'pp-quiet' }, '另有 ' + spec.alsoWaiting + ' 件在等你')
+          : null,
         evidenceLines(spec.evidence),
         needsReason
           ? h(
@@ -1313,7 +1313,6 @@ window.__ModuleLoader__.load({
         detailBelongsTo: detailBelongsTo,
         gateSpec: gateSpec,
         gateText: gateText,
-        waitingIn: waitingIn,
         waitingLabel: waitingLabel,
         hasWaiting: hasWaiting,
         scanPlan: scanPlan,

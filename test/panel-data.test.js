@@ -129,6 +129,7 @@ test('越界改动、退役编号、读不懂的问题都如实交给面板', ()
   assert.deepEqual(detail.retiredCriteria, ['AC-2'])
   assert.deepEqual(detail.parts[0].stray, ['src/other.js'])
   assert.equal(detail.parts[0].strayUnreliable, true)
+  assert.equal(detail.parts[0].strayUnchecked, false)
   assert.equal(detail.parts[0].attempts, 2)
   assert.deepEqual(detail.problems, {
     legacy: '旧格式项目：只能看，要动先迁移',
