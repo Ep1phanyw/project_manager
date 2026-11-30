@@ -30,6 +30,7 @@ node scripts/pack-check.js # 打包清单自检
 | `client.js` | 浏览器半：项目面板（手写、零构建） |
 | `lib/project-state.js` | 状态机与校验器（本项目的心脏） |
 | `lib/read-state.js` | 只读路径：把项目解析成当前状态，只需要 store |
+| `lib/report-rules.js` | 回报与理由的规则：子对话的回报算不算数、打回要不要理由 |
 | `lib/phases.js` | 阶段枚举（读写两侧共用的那几个字符串） |
 | `lib/documents.js` | 状态文件的格式：四个文件的渲染与解析、格式规则、契约与检查指纹 |
 | `lib/plan-rules.js` | 计划的规则：编号、依赖成环、文件集重叠、覆盖与契约 |
