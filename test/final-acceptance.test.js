@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
+import { world } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -16,12 +17,14 @@ const DONE = {
 function scenario() {
   const control = { code: 0 }
   const store = memoryStore()
-  const state = createProjectState({
-    runCommand: () => ({ code: control.code, output: control.code === 0 ? 'ok' : '断言失败' }),
+  const state = world({
     store,
-    now: () => Date.parse(AT),
+    runCommand: () => ({
+      code: control.code,
+      output: control.code === 0 ? 'ok' : '断言失败',
+    }),
     runChild: async () => DONE,
-  })
+  }).state
 
   state.startProject({ name: 'demo', goal: '把登录做出来', acceptance: checked(['能登录']) })
   state.submitPlan({ parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }] })
