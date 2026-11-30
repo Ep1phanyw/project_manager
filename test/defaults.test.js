@@ -98,3 +98,20 @@ test('BOM 开头的技能文件也算有 frontmatter', () => {
     root.cleanup()
   }
 })
+
+test('正文以水平线开头时不会被当成 frontmatter 吃掉', () => {
+  const root = tempRoot()
+  try {
+    // 第一行是 ---，但第二行不是 key: value —— 那是正文，不是 frontmatter。
+    writeFileSync(
+      join(root.dir, 'to-spec.md'),
+      '---\n\n# 正文\n\n---\n\n尾巴\n',
+      'utf8',
+    )
+    const toSpec = flowSkillRegistrations(root.dir, null).find((item) => item.name === 'to-spec')
+    assert.match(toSpec.content, /# 正文/)
+    assert.match(toSpec.content, /尾巴/)
+  } finally {
+    root.cleanup()
+  }
+})

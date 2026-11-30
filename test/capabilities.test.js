@@ -75,3 +75,16 @@ test('从宿主上下文探测：子对话服务在就算', () => {
   assert.equal(canDispatch(ctx), true)
   assert.equal(detectCapabilities(ctx).has('subagents'), true)
 })
+
+test('子对话服务在、但没有 startActivation：仍然算没有（ADR-0003 的静默降级）', () => {
+  const ctx = {
+    commands: { register() {} },
+    tools: { register() {} },
+    workingDirectory: { ensure() {} },
+    // 服务对象存在，但真正要用的方法不在 —— 「服务在」不等于「能力在」。
+    get: (name) => (name === 'subagents' ? { capacityOf() {} } : undefined),
+  }
+
+  assert.equal(canDispatch(ctx), false)
+  assert.equal(detectCapabilities(ctx).has('subagents'), false)
+})
