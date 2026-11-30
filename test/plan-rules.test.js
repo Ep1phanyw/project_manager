@@ -53,19 +53,23 @@ test('合法计划返回空串', () => {
 })
 
 test('编号、标题、文件集的硬性要求', () => {
-  assert.match(check([]), /至少要有一个部分/)
-  assert.match(check(normalizeParts([{ id: 'X1', title: '甲', files: ['a.js'] }])), /编号/)
-  assert.match(
+  // 断言完整文案：实现退化成相邻错误也能被抓出来。
+  assert.equal(check([]), '计划里至少要有一个部分')
+  assert.equal(
+    check(normalizeParts([{ id: 'X1', title: '甲', files: ['a.js'] }])),
+    '部分的编号「X1」不合法，应形如 P1',
+  )
+  assert.equal(
     check(normalizeParts([{ id: 'P1', title: '', files: ['a.js'] }])),
-    /缺少标题/,
+    '部分 P1 缺少标题',
   )
-  assert.match(
+  assert.equal(
     check(normalizeParts([{ id: 'P1', title: '甲', files: [] }])),
-    /文件集/,
+    '部分 P1 没有声明涉及的文件集',
   )
-  assert.match(
+  assert.equal(
     check(normalizeParts([{ id: 'P1', title: '甲', files: ['无'] }])),
-    /不能写成「无」/,
+    '部分 P1 的文件路径不能写成「无」',
   )
 })
 
@@ -73,13 +77,13 @@ test('依赖：必须存在，且不能成环', () => {
   const missing = plan(
     { title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'], dependsOn: ['P9'] },
   )
-  assert.match(check(missing), /P9|依赖/)
+  assert.equal(check(missing), '部分 P1 依赖了不存在的部分 P9')
 
   const cyclic = plan(
     { title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'], dependsOn: ['P2'] },
     { title: '乙', files: ['b.js'], evidence: 'test', covers: ['AC-1'], dependsOn: ['P1'] },
   )
-  assert.match(check(cyclic), /环|依赖/)
+  assert.equal(check(cyclic), '依赖成环：P1 → P2 → P1')
 })
 
 test('两个部分改同一批文件又没有先后：拒绝', () => {
@@ -87,7 +91,10 @@ test('两个部分改同一批文件又没有先后：拒绝', () => {
     { title: '甲', files: ['src/a.js'], evidence: 'test', covers: ['AC-1'] },
     { title: '乙', files: ['src'], evidence: 'test', covers: ['AC-1'] },
   )
-  assert.match(check(overlapping), /同一片文件|重叠|先后/)
+  assert.equal(
+    check(overlapping),
+    '部分 P1 与 P2 都改 src/a.js，却没有先后关系（P1 → P2 或 P2 → P1）',
+  )
 
   // 有先后依赖就允许。
   const ordered = plan(
@@ -99,17 +106,23 @@ test('两个部分改同一批文件又没有先后：拒绝', () => {
 
 test('覆盖：不认识的标准被拒，没人管的标准也是计划缺陷', () => {
   const unknown = plan({ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-9'] })
-  assert.match(check(unknown), /AC-9|覆盖/)
+  assert.equal(
+    check(unknown),
+    '部分 P1 覆盖了不存在的验收标准 AC-9：先看看 acceptance.md 里有哪些编号',
+  )
 
   const uncovered = plan({ title: '甲', files: ['a.js'], evidence: 'test', covers: [] })
-  assert.match(check(uncovered), /覆盖|没人/)
+  assert.equal(
+    check(uncovered),
+    '验收标准 AC-1「能看见」没有任何部分覆盖：要么把它归给一个部分，要么把它删掉',
+  )
 })
 
 test('契约文件与来源：动验收依据要被拒，来源必须真的存在', () => {
   const touching = plan({ title: '甲', files: ['docs/契约.md'], evidence: 'test', covers: ['AC-1'] })
-  assert.match(
+  assert.equal(
     check(touching, { contract: [{ path: 'docs/契约.md' }] }),
-    /契约|验收依据/,
+    '部分 P1 要改契约文件「docs/契约.md」：验收依据不许动，换个活法',
   )
 
   const withOrigin = plan({
@@ -119,13 +132,19 @@ test('契约文件与来源：动验收依据要被拒，来源必须真的存�
     covers: ['AC-1'],
     origin: '01-do-login',
   })
-  assert.match(check(withOrigin, { hasOrigin: () => false }), /来源/)
+  assert.equal(
+    check(withOrigin, { hasOrigin: () => false }),
+    '部分 P1 指向的来源「01-do-login」找不到：先确认 .scratch/ 里的文件名',
+  )
   assert.equal(check(withOrigin, { hasOrigin: () => true }), '')
 })
 
 test('证据类型跟着配置走', () => {
   const odd = plan({ title: '甲', files: ['a.js'], evidence: 'review', covers: ['AC-1'] })
-  assert.match(check(odd, { evidenceTypes: ['test'] }), /证据/)
+  assert.equal(
+    check(odd, { evidenceTypes: ['test'] }),
+    '部分 P1 的证据类型「review」不认识；只接受 test',
+  )
   assert.equal(check(odd, { evidenceTypes: ['test', 'review'] }), '')
 })
 

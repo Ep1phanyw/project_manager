@@ -51,17 +51,24 @@ test('验收标准：写出去再读回来，检查字段一个不少', () => {
   const text = renderAcceptance(items)
   const back = parseAcceptance(text)
 
-  assert.deepEqual(
-    back.map((item) => [item.id, item.text, item.check.kind]),
-    items.map((item) => [item.id, item.text, item.check.kind]),
-  )
+  // 逐字段比：只比 kind 的话，命令、退出码、路径这些丢了也照样绿。
+  assert.deepEqual(back.map((item) => [item.id, item.text]), items.map((item) => [item.id, item.text]))
+  assert.equal(back[0].check.kind, 'command')
+  assert.equal(back[0].check.command, 'ls')
+  assert.equal(back[0].check.expectExit, 0)
+  assert.equal(back[1].check.kind, 'artifact')
+  assert.equal(back[1].check.path, 'out/a.txt')
+  assert.equal(back[2].check.kind, 'judgement')
   // 再写一次应该一模一样：往返是稳定的。
   assert.equal(renderAcceptance(back), text)
 })
 
 test('验收标准的规则：检查必须说清楚怎么核对', () => {
   const unknownKind = normalizeAcceptance([{ text: '一条', check: { kind: 'nope' } }])
-  assert.notEqual(checkAcceptance(unknownKind), '', '不认识的检查类型要被拒')
+  assert.equal(
+    checkAcceptance(unknownKind),
+    '验收标准 AC-1「一条」 的检查类型「nope」不认识；只接受 command / artifact / judgement',
+  )
 
   const noCommand = normalizeAcceptance([{ text: '一条', check: { kind: 'command' } }])
   assert.match(checkAcceptance(noCommand), /命令/)
