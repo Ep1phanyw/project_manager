@@ -103,11 +103,13 @@ window.__ModuleLoader__.load({
         border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 55%,transparent) !important}
       .pp-reason:focus{outline:none;border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 55%,transparent) !important}
       .pp-result{margin-top:8px;font-size:12px;line-height:1.6}
-      .pp-dot{position:absolute;top:-2px;right:-3px;width:6px;height:6px;border-radius:50%;
-        background:var(--dsw-alias-brand-primary,#4d6bfe);
-        box-shadow:0 0 0 2px var(--dsw-alias-bg-base,transparent)}
+      /* 点画在图标框**里面**的右下角：画到框外会被侧栏裁掉。
+         用警告色而不是品牌色 —— 主题的品牌色在这套主题里几乎与图标同色，看不出来。 */
+      .pp-dot{position:absolute;right:0;bottom:0;width:7px;height:7px;border-radius:50%;
+        background:var(--dsw-alias-state-warn-primary,#d97706);
+        box-shadow:0 0 0 1.5px var(--dsw-alias-bg-base,transparent)}
       .pp-ws-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-left:auto;
-        flex:0 0 auto;vertical-align:middle;background:var(--dsw-alias-brand-primary,#4d6bfe)}
+        flex:0 0 auto;vertical-align:middle;background:var(--dsw-alias-state-warn-primary,#d97706)}
       .pp-candidates{display:flex;flex-direction:column;gap:8px;margin-top:10px}
       .pp-candidates .pp-line{align-items:center;justify-content:space-between;gap:8px;
         padding:6px 0;border-top:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
@@ -1233,15 +1235,34 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function PanelIcon() {
+    function PanelIcon(props) {
       // 全局扫描在插件加载时就起来了（见 apply），这里只订阅结果、画点。
       const waiting = useWaiting()
+      const size = props && Number.isFinite(props.size) && props.size > 0 ? props.size : 16
+
+      // 自检：图标挂没挂载、拿到的 any 是多少 —— 排查「点看不见」用。
+      React.useEffect(
+        function () {
+          beacon('icon', { any: waiting.any ? '1' : '0', size: String(size) })
+        },
+        [waiting.any],
+      )
+
       return h(
         'span',
-        { style: { position: 'relative', display: 'block' } },
+        {
+          style: {
+            position: 'relative',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: size,
+            height: size,
+          },
+        },
         h(
           'svg',
-          { width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': true, style: { display: 'block' } },
+          { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true, style: { display: 'block' } },
           h('rect', { x: 1.5, y: 2.5, width: 13, height: 11, rx: 2, fill: 'none', stroke: 'currentColor', strokeWidth: 1.2 }),
           h('path', { d: 'M1.5 6h13', stroke: 'currentColor', strokeWidth: 1.2 }),
           h('path', { d: 'M5.5 6v7.5', stroke: 'currentColor', strokeWidth: 1.2 }),
