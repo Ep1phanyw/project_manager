@@ -51,7 +51,7 @@
 
 - **入口**：侧栏「项目面板」（图标在「自动化任务」之后）；顶部可切换工作区，默认取最近有活动的那个。
 - **能做什么**：看项目列表与详情（阶段、目标、验收标准及其检查与覆盖、部分状态与重试次数、审批历史、收尾验收）；批准计划、解除卡住的部分（阻塞或中断）、确认判断型部分、确认收尾验收，以及前三处对应的「打回」（打回必须写理由，解除要写一句怎么处理的）；有东西等你裁决时侧栏图标上有一个小圆点。
-- **不能做什么**：另外 10 个维护动作（`approve-criteria`、`contract`、`migrate`、`abandon`、`criteria` 等）仍只在 `/manager` 里；面板不派分、不验收、不判断状态迁移。
+- **不能做什么**：另外 7 个动作（`abandon`、`criteria`、`contract`、`approve-criteria`、`migrate`，加上 `status` 与 `doctor` 两个查看入口）仍只在 `/manager` 里；面板不派分、不验收、不判断状态迁移。
 - **数据从哪来**：宿主半在本机 GUI 服务器上注册只读路由 `/manager-panel/projects`、`/manager-panel/project`，裁决走 `POST /manager-panel/gate`（只认同源请求）；每 2 秒轮询、窗口聚焦即刷、可手动刷新；刷新失败时保留上一次内容并标注可能已过期。
 - **安装**：客户端半随包分发（`package.json` 的 `exports["./client"]` 与 `dsh.client`），装好 bundle 后刷新页面即可，不需要额外配置。
 
@@ -93,9 +93,9 @@
 
 | 原名 | 插件里的别名 | 用来做什么 |
 | --- | --- | --- |
-| `grill-with-docs` | `project_manager-grill` | 把需求问清楚，边问边把术语与决定落进 `GLOSSARY.md` 与 ADR |
-| `to-spec` | `project_manager-spec` | 把访谈收敛成 spec，写到 `.scratch/<项目名>/spec.md` |
-| `to-tickets` | `project_manager-tickets` | 把 spec 拆成带先后关系的部分，写成 `.scratch/<项目名>/issues/NN-*.md` |
+| `grill-with-docs` | `project-manager-grill` | 把需求问清楚，边问边把术语与决定落进 `GLOSSARY.md` 与 ADR |
+| `to-spec` | `project-manager-spec` | 把访谈收敛成 spec，写到 `.scratch/<项目名>/spec.md` |
+| `to-tickets` | `project-manager-tickets` | 把 spec 拆成带先后关系的部分，写成 `.scratch/<项目名>/issues/NN-*.md` |
 
 **为什么注册两份**：技能目录里同名是「先注册者赢」。你本机若已装过同名技能（尤其它们标着 `disable-model-invocation: true`），插件用原名注册的那份就永远抢不到。带前缀的别名不会撞车，所以在任何机器上都可用；`/manager` 的流程指令指的就是别名。两者的正文来源一致：**本地优先**（`~/.agents/skills/`），本地没有才用包里那份。
 
@@ -140,7 +140,7 @@
 
 这些文件是插件的状态来源，可以直接读。手改要小心：
 
-- 批准时会记下验收标准（含每条的检查定义）的指纹；批准后再改 `acceptance.md`，插件会发现并拒绝继续派分或验收，直到重新批准。
+- 批准时会记下验收标准**正文**（编号与文字，不含检查）的指纹；批准后再改 `acceptance.md` 的正文，插件会发现并拒绝继续派分或验收，直到重新批准。检查另有单条指纹：改检查只让那一条变成待批准，`/manager approve-criteria` 单独批它即可。
 - 手改 `project.md` 里的「阶段：」一行骗不过派分闸门 —— 派分看的是审批历史里最后一条确实是「批准」。
 - 子对话写的摘要与证据会缩进落盘，伪造不出新的结构行，也写不坏别的部分。
 - 没有 `格式：2` 这一行的是旧格式项目：只能看状态，要动先 `/manager migrate`。
@@ -176,7 +176,7 @@
 
 **每个部分验收通过后打一个 git 快照。** 默认只提交**这个部分声明的文件**（`git add -- <文件集>`）；`snapshot: all` 提交整个工作区，`snapshot: off` 不提交。快照失败只是没有快照，不影响验收。
 
-**越界改动会被记下来。** 子对话回报后，插件用 `git diff HEAD` 看这一轮到底动了哪些文件，不在声明文件集里的记为「越界改动」，出现在派分结果、状态文本与记录里。并行时归属不可靠，会标注「并行期间不可靠」，只作提示、不当闸门；查不了（不是 git 仓库、git 跑不起来）会记成「没查成」—— 那是「没查」，不是「没越界」。
+**越界改动会被记下来。** 子对话回报后，插件用 `git diff HEAD` 看这一轮改了哪些**已跟踪**文件（子对话新建的未跟踪文件不算），不在声明文件集里的记为「越界改动」，出现在派分结果、状态文本与记录里。并行时归属不可靠，会标注「并行期间不可靠」，只作提示、不当闸门；查不了（不是 git 仓库、git 跑不起来）会记成「没查成」—— 那是「没查」，不是「没越界」。
 
 ## 在已有代码的仓库里用
 
@@ -209,6 +209,7 @@
 | `index.js` | 宿主半入口：注册 `/manager`、七个工具、三个技能，挂面板路由 |
 | `client.js` | 浏览器半：项目面板（手写、零构建，由 DSH 模块加载器注册） |
 | `lib/project-state.js` | 状态机：启动、计划、审批、派分、验收、收尾与迁移 |
+| `lib/decision.js` | 「此刻等用户裁决什么」与收尾验收的进度：判定只在这里 |
 | `lib/panel-*.js` | 面板的只读路由、视图模型与按工作区读取 |
 | `lib/store.js`、`lib/records.js`、`lib/format.js` | markdown 落盘、记录解析、给人看的渲染 |
 | `lib/checks.js`、`lib/exec.js` | 检查的执行与判定 |
@@ -216,7 +217,7 @@
 | `lib/capabilities.js`、`lib/doctor.js` | 能力探测与自检 |
 | `skills/` | 随包分发的三个上游技能 |
 | `docs/adr/`、`docs/agents/`、`docs/state-files.md` | 决定记录、仓库约定、状态文件格式 |
-| `test/` | 350 条测试，一个 `node test/run.js` 跑完 |
+| `test/` | 385 条测试，一个 `node test/run.js` 跑完 |
 | `.github/workflows/ci.yml` | Node 22 与 24 上的三项检查 |
 
 </details>

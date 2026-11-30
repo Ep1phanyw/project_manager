@@ -1,7 +1,7 @@
 /**
  * 项目面板的浏览器半 —— 手写、零构建，由 DSH 的模块加载器注册。
  *
- * 只做「摊开状态」与「替用户提交三处裁决」：数据与裁决都走宿主半的同源路由，
+ * 只做「摊开状态」与「替用户提交四处裁决」：数据与裁决都走宿主半的同源路由，
  * 这里不判定任何项目状态、不直接读文件系统。
  *
  * 样式走组件内注入的 <style> 而不是逐处内联：DSH 宿主对 <button>/<select>
@@ -442,7 +442,8 @@ window.__ModuleLoader__.load({
 
       const rejecting = gate.mode === 'reject'
       const many = spec.candidates !== null && spec.candidates.length > 1
-      const needsReason = rejecting || spec.yesRequiresReason === true
+      // 多个候选时也要理由：每个「已处理」都得说一句怎么处理的。
+      const needsReason = rejecting || spec.yesRequiresReason === true || many
 
       // 状态自相矛盾时只把话说清楚，不给按钮。
       if (spec.only === true) {
@@ -474,34 +475,37 @@ window.__ModuleLoader__.load({
                   gate.setReason(event.target.value)
                 },
               }),
-              h(
-                'div',
-                { className: 'pp-actions' },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: rejecting ? 'pp-btn pp-btn-danger' : 'pp-btn pp-btn-primary',
-                    disabled: gate.busy || gate.reason.trim() === '',
-                    onClick: function () {
-                      gate.submit(rejecting ? spec.no : spec.yes)
-                    },
-                  },
-                  rejecting ? '提交打回' : spec.yesLabel,
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'pp-btn',
-                    disabled: gate.busy,
-                    onClick: function () {
-                      gate.setMode('idle')
-                    },
-                  },
-                  '取消',
-                ),
-              ),
+              // 多个部分同时卡住：一行一个「已处理」，各自指名 —— 不能替用户挑一个。
+              many
+                ? renderGateActions(spec, gate, true)
+                : h(
+                    'div',
+                    { className: 'pp-actions' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: rejecting ? 'pp-btn pp-btn-danger' : 'pp-btn pp-btn-primary',
+                        disabled: gate.busy || gate.reason.trim() === '',
+                        onClick: function () {
+                          gate.submit(rejecting ? spec.no : spec.yes)
+                        },
+                      },
+                      rejecting ? '提交打回' : spec.yesLabel,
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'pp-btn',
+                        disabled: gate.busy,
+                        onClick: function () {
+                          gate.setMode('idle')
+                        },
+                      },
+                      '取消',
+                    ),
+                  ),
             )
           : renderGateActions(spec, gate, many),
         gate.result

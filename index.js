@@ -516,7 +516,7 @@ export function apply(ctx, config) {
         name: COMMAND_NAME,
         description:
           '项目状态、计划与审批：/manager（或 status）看状态，/manager approve 批准计划，/manager reject [理由] 驳回，/manager confirm [说明] 确认等你点头的部分，/manager decline [理由] 打回，/manager resolve [说明] 解除阻塞，/manager accept 确认收尾验收，/manager abandon [理由] 放弃项目，/manager criteria 重开验收标准，/manager migrate 迁移旧格式项目，/manager contract 重新钉契约指纹，/manager approve-criteria [AC-n] 单独批准改了检查的标准，/manager doctor 自检，/manager <项目名> 指定项目',
-        input: { hint: '[status | approve | reject [理由] | confirm [说明] | decline [理由] | resolve [说明] | accept | abandon [理由] | criteria | migrate | contract | approve-criteria [AC-n] | doctor | 项目名]' },
+        input: { hint: '[status | approve | reject [理由] | confirm [说明] | decline [理由] | resolve [说明] | accept [说明] | abandon [理由] | criteria | migrate | contract | approve-criteria [AC-n] | doctor | 项目名]' },
         async handler(invocation) {
           const raw = invocation.rawInput.trim()
           const [keyword, ...rest] = raw.split(/\s+/)

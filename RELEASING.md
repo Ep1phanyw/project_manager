@@ -59,8 +59,8 @@ npm 发布**不是收录前提**，但发布后市场能显示下载量、安装
 ## 1. 本地必须全绿
 
 ```
-node scripts/check.js     # 20 个模块都能加载
-node test/run.js          # 350 条用例
+node scripts/check.js     # 21 个模块都能加载
+node test/run.js          # 385 条用例
 node scripts/pack-check.js # 打包清单自检
 ```
 
@@ -75,7 +75,7 @@ npm pack --dry-run
 
 ## 3. 版本
 
-当前 `0.4.0`（项目面板：GUI 里看状态 + 三处用户裁决；npm 仍从未发布）。`0.x` 阶段：行为变化跳 minor，修 bug 跳 patch，不承诺兼容。
+当前 `0.4.0`（项目面板：GUI 里看状态 + 四处用户裁决；npm 仍从未发布）。`0.x` 阶段：行为变化跳 minor，修 bug 跳 patch，不承诺兼容。
 
 ## 4. CI
 
@@ -90,7 +90,7 @@ npm publish --access public
 
 发布之后**不要相信 `+ name@version` 那行**：
 
-1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 0.3.0，`dist.tarball` 能下载。
+1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.4.0），`dist.tarball` 能下载。
 2. 在干净 profile 里真装一遍：`dsh plugin --profile test add dsh-project-manager-plugin`。
 3. 新包名可能先留一个 `0.0.0-stage` 占位壳；国内镜像还可能把旧壳当 `latest`（`registry.npmmirror.com`），必要时让它重新抓取：`curl -X PUT https://registry.npmmirror.com/dsh-project-manager-plugin/sync`。
 
