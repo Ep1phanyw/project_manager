@@ -5,6 +5,7 @@ import { formatStatus } from '../lib/format.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
+import { approved } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -27,21 +28,15 @@ const DONE_REPORT = {
 }
 
 function scenario(responses = [NEEDS_LOOK]) {
-  const store = memoryStore()
-  const state = createProjectState({ runCommand: () => ({ code: 0, output: 'ok' }),
-    store,
-    now: () => Date.parse(AT),
-    runChild: async () => responses.shift() ?? NEEDS_LOOK,
-  })
-  state.startProject({ name: 'demo', goal: '把登录流程做出来', acceptance: checked(['能登录']) })
-  state.submitPlan({
+  return approved({
+    goal: '把登录流程做出来',
+    acceptance: checked(['能登录']),
     parts: [
       { title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] },
       { title: '接后端', dependsOn: ['P1'], files: ['src/api.js'], evidence: 'test', covers: ['AC-1'] },
     ],
+    runChild: async () => responses.shift() ?? NEEDS_LOOK,
   })
-  state.approvePlan({ by: 'user' })
-  return { store, state }
 }
 
 test('子对话报「待确认」时项目停下，不派下一部分', async () => {

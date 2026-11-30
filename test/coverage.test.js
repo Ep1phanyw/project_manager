@@ -4,19 +4,13 @@ import assert from 'node:assert/strict'
 import { createProjectState } from '../lib/project-state.js'
 import { formatStatus } from '../lib/format.js'
 import { memoryStore } from './memory-store.js'
+import { world } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
 function machine(store = memoryStore()) {
-  return createProjectState({ runCommand: () => ({ code: 0, output: 'ok' }),
-    store,
-    now: () => Date.parse(AT),
-    runChild: async () => ({
-      ok: true,
-      report: { status: 'done', summary: '做完了', evidence: ['test：node --test 全绿'] },
-    }),
-  })
+  return world({ store, report: { status: 'done', summary: '做完了', evidence: ['test：node --test 全绿'] } }).state
 }
 
 function startTwo(state) {
