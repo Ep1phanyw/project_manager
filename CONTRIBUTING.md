@@ -29,6 +29,7 @@ node scripts/pack-check.js # 打包清单自检
 | `lib/host.js` | 平台适配器：子对话、git 快照、来源校验、读文件、写日志、面板路由、引导与技能注册 |
 | `client.js` | 浏览器半：项目面板（手写、零构建） |
 | `lib/project-state.js` | 状态机与校验器（本项目的心脏） |
+| `lib/documents.js` | 状态文件的格式：四个文件的渲染与解析、格式规则、契约与检查指纹 |
 | `lib/plan-rules.js` | 计划的规则：编号、依赖成环、文件集重叠、覆盖与契约 |
 | `lib/text.js` | 文本与路径的几个纯函数（trim、归一、去空白列表） |
 | `lib/decision.js` | 「此刻等用户裁决什么」与收尾进度：判定只在这里 |
