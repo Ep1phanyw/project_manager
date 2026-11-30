@@ -199,6 +199,7 @@
 - [为什么项目面板只做第二个调用者](docs/adr/0004-project-panel-is-a-second-caller.md)
 - [为什么「等用户裁决什么」由状态机算](docs/adr/0005-decision-owned-by-state-machine.md)
 - [为什么在飞的出口归用户](docs/adr/0006-in-flight-escape-belongs-to-user.md)
+- [为什么写盘只有一个接缝、读状态只需要 store](docs/adr/0007-one-write-seam-read-needs-store.md)
 - [状态文件的每一行格式](docs/state-files.md)
 - [发布前检查](RELEASING.md) · [参与贡献](CONTRIBUTING.md) · [给 agent 的仓库约定](AGENTS.md)
 
