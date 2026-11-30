@@ -1,0 +1,167 @@
+/**
+ * 测试世界：造一个「走到某一步的项目」只在这里写一次。
+ *
+ * 现状是四十几个测试文件各自搭小世界：同样的 runCommand 假件、同样的
+ * 「startProject → submitPlan → approvePlan」三段式、同样的手写 parts.md。
+ * 这个文件是它们的共同底稿；新测试直接用，老测试按需迁移，不一次性重写。
+ *
+ * 约定：默认件都「能过」—— 命令返回 0、子对话回报完成、验收标准是命令检查。
+ * 想测失败路径就显式覆盖：`failing: ['check-a']`、`report: REPORTS.pending`、
+ * 或自己给 `runChild`。
+ */
+
+import { createProjectState } from '../lib/project-state.js'
+import { memoryStore } from './memory-store.js'
+
+export const AT = '2026-11-23T06:00:00.000Z'
+
+/** 子对话的三种常见回报。 */
+export const REPORTS = {
+  done: { status: 'done', summary: '做完了', evidence: ['test：全绿'] },
+  pending: { status: 'needs-user-verification', summary: '看眼界面', evidence: ['docs/a.png'] },
+  blocked: {
+    status: 'blocked',
+    summary: '卡住了',
+    evidence: ['command：打不开'],
+    blockedReason: '缺一个接口密钥',
+    blockedCondition: 'missing-user-input',
+  },
+}
+
+/** 一条命令检查的验收标准：默认能过。 */
+export const ACCEPTANCE = [
+  {
+    text: '能看见',
+    check: { kind: 'command', command: 'check', expectExit: 0, allowEmptyOutput: true },
+  },
+]
+
+export const ONE_PART = [{ title: '甲', files: ['src/甲.js'], evidence: 'test', covers: ['AC-1'] }]
+export const TWO_PARTS = [
+  { title: '甲', files: ['demo/1.js'], evidence: 'test', covers: ['AC-1'] },
+  { title: '乙', files: ['demo/2.js'], evidence: 'test', covers: ['AC-1'] },
+]
+
+/**
+ * 一个干净的状态机：默认全过。
+ * @param {object} [options]
+ * @param {object} [options.store] 默认内存存储
+ * @param {object} [options.report] 默认回报「完成」
+ * @param {string[]} [options.failing] 这些命令返回退出码 1
+ * @param {Function} [options.runChild] 完全接管子对话（挂住、抛错、自定义回报）
+ */
+export function world({
+  store = memoryStore(),
+  report = REPORTS.done,
+  failing = [],
+  now = () => Date.parse(AT),
+  processId = undefined,
+  strayCheck = null,
+  runChild = null,
+} = {}) {
+  const state = createProjectState({
+    store,
+    now,
+    processId,
+    strayCheck,
+    runCommand: (command) => ({ code: failing.includes(command) ? 1 : 0, output: command }),
+    runChild: runChild ?? (async () => ({ ok: true, report })),
+  })
+
+  return { store, state }
+}
+
+/** 已提交计划、还没批准：停在「待批准」。 */
+export function planned({ name = 'demo', goal = '做点事', acceptance = ACCEPTANCE, parts = ONE_PART, ...options } = {}) {
+  const built = world(options)
+  built.state.startProject({ name, goal, acceptance })
+  const result = built.state.submitPlan({ parts })
+  if (!result.ok) throw new Error(`world: 提交计划失败：${result.problem}`)
+  return built
+}
+
+/** 已批准、可以派分：大多数行为测试的起点。 */
+export function approved(options = {}) {
+  const built = planned(options)
+  const result = built.state.approvePlan({ by: 'user' })
+  if (!result.ok) throw new Error(`world: 批准失败：${result.problem}`)
+  return built
+}
+
+/** 两个部分、已批准：并发与多候选场景用。 */
+export function twoParts(options = {}) {
+  return approved({ parts: TWO_PARTS, ...options })
+}
+
+/**
+ * 手写一份 parts.md —— 模拟「另一个进程留下的记录」或「已经被改坏的记录」。
+ * 格式归 records.js 管，这里只造最常见的几种。
+ */
+export function writeRecords(store, entries, slug = 'demo') {
+  const lines = ['# 部分记录', '']
+  for (const entry of entries) {
+    lines.push(`## [${entry.partId}] 第 ${entry.attempt ?? 1} 次 · ${AT}`, '')
+    lines.push(`- 状态：${entry.status}`)
+    if (entry.instance) lines.push(`- 实例：${entry.instance}`)
+    lines.push('')
+    if (entry.summary) lines.push('### 摘要', '', `  ${entry.summary}`, '')
+    if (entry.evidence) {
+      lines.push('### 证据', '')
+      for (const item of entry.evidence) lines.push(`  - ${item}`)
+      lines.push('')
+    }
+  }
+  store.write(slug, { parts: lines.join('\n') })
+  return store.read(slug).parts
+}
+
+/** 等到条件成立，最多等一会儿（默认约 1 秒）。 */
+export async function until(check, label = '条件') {
+  for (let index = 0; index < 200; index += 1) {
+    if (check()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error(`等不到：${label}`)
+}
+
+/** 写盘会失败的存储：`arm()` 之后第 failOn 次写入抛错。 */
+export function failingStore({ failOn = 2 } = {}) {
+  const base = memoryStore()
+  let armed = false
+  let writes = 0
+
+  return {
+    arm() {
+      armed = true
+      writes = 0
+    },
+    store: {
+      ...base,
+      write: (slug, documents) => {
+        if (armed) {
+          writes += 1
+          if (writes === failOn) throw new Error('磁盘满了')
+        }
+        return base.write(slug, documents)
+      },
+    },
+  }
+}
+
+/** 记下每次写入的文档集合（顺序即 store 收到的顺序）。 */
+export function recordingStore() {
+  const base = memoryStore()
+  const writes = []
+
+  return {
+    writes,
+    take: () => writes.splice(0).map((item) => item.join(',')),
+    store: {
+      ...base,
+      write: (slug, documents) => {
+        writes.push(Object.keys(documents))
+        return base.write(slug, documents)
+      },
+    },
+  }
+}

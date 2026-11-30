@@ -48,6 +48,10 @@ node scripts/pack-check.js # 打包清单自检
 状态机的用例全部用**假 store 与假子对话执行器**，不碰真实会话、不需要网络。
 少数几个真的开进程：`test/exec.test.js`（真命令）与 `test/stray.test.js`（真 git 仓库）。
 
+新测试不要再自己搭世界：[test/world.js](test/world.js) 给了 `approved()`（已批准、可派分）、
+`twoParts()`、`REPORTS`（三种回报）、`writeRecords()`（手写台账）、`failingStore()`、
+`until()` 这些底稿。老测试按需迁移，不要求一次性重写。
+
 **改函数签名之前先 grep 调用点。** 这个项目栽过两次：加了参数却漏了某个调用点，
 测试还是绿的 —— 因为那条路径没有用例走过。补用例要补**触发条件**，不是补代码。
 
