@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { formatStatus } from '../lib/format.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
+import { approved } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -19,22 +20,20 @@ const DONE = {
 
 function scenario(responses = [DONE, DONE]) {
   const control = { code: 0 }
-  const store = memoryStore()
-  const state = createProjectState({
-    runCommand: () => ({ code: control.code, output: control.code === 0 ? 'ok' : '失败' }),
-    store,
-    now: () => Date.parse(AT),
-    runChild: async () => responses.shift() ?? DONE,
-  })
-  state.startProject({ name: 'demo', goal: '把登录流程做出来', acceptance: checked(['能登录']) })
-  state.submitPlan({
+  const built = approved({
+    goal: '把登录流程做出来',
+    acceptance: checked(['能登录']),
     parts: [
       { title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] },
       { title: '接后端', dependsOn: ['P1'], files: ['src/api.js'], evidence: 'test', covers: ['AC-1'] },
     ],
+    runCommand: () => ({
+      code: control.code,
+      output: control.code === 0 ? 'ok' : '失败',
+    }),
+    runChild: async () => responses.shift() ?? DONE,
   })
-  state.approvePlan({ by: 'user' })
-  return { store, state, control }
+  return { ...built, control }
 }
 
 async function finishAll(state) {

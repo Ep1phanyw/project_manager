@@ -6,21 +6,13 @@ import { formatStatus } from '../lib/format.js'
 import { projectDetail } from '../lib/panel-data.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
+import { started as worldStarted } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
 function machine({ report = null, failing = [], processId = undefined } = {}) {
-  const store = memoryStore()
-  const state = createProjectState({
-    store,
-    now: () => Date.parse(AT),
-    processId,
-    runCommand: (command) => ({ code: failing.includes(command) ? 1 : 0, output: command }),
-    runChild: async () => ({ ok: true, report }),
-  })
-  state.startProject({ name: 'demo', goal: '把登录流程做出来', acceptance: checked(['能登录']) })
-  return { store, state }
+  return worldStarted({ report, failing, processId, acceptance: checked(['能登录']) })
 }
 
 function started(options) {
