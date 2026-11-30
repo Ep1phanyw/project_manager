@@ -1,12 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createProjectState } from '../lib/project-state.js'
 import { formatBlockReport } from '../lib/format.js'
-import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
-
-const AT = '2026-11-23T06:00:00.000Z'
+import { approved } from './world.js'
 
 const DONE_REPORT = {
   ok: true,
@@ -18,22 +15,17 @@ const DONE_REPORT = {
 }
 
 function scenario(responses = [DONE_REPORT], { failing = false } = {}) {
-  const store = memoryStore()
-  const state = createProjectState({
-    runCommand: () => ({ code: failing ? 1 : 0, output: failing ? '断言失败' : 'ok' }),
-    store,
-    now: () => Date.parse(AT),
-    runChild: async () => responses.shift() ?? DONE_REPORT,
-  })
-  state.startProject({ name: 'demo', goal: '把登录流程做出来', acceptance: checked(['能登录']) })
-  state.submitPlan({
+  // 世界由 test/world.js 搭：这里只说「两个部分、命令可能失败、子对话按队列回报」。
+  return approved({
+    goal: '把登录流程做出来',
+    acceptance: checked(['能登录']),
     parts: [
       { title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] },
       { title: '接后端', dependsOn: ['P1'], files: ['src/api.js'], evidence: 'test', covers: ['AC-1'] },
     ],
+    failing: failing ? ['check'] : [],
+    runChild: async () => responses.shift() ?? DONE_REPORT,
   })
-  state.approvePlan({ by: 'user' })
-  return { store, state }
 }
 
 test('同一部分连续两次同样的验收失败会自动进入阻塞', async () => {

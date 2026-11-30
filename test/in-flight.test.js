@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { formatStatus } from '../lib/format.js'
-import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
+import { memoryStore } from './memory-store.js'
+import { approved } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -14,18 +15,12 @@ const DONE = {
 }
 
 function scenario({ processId = 'pid-1', runChild } = {}) {
-  const store = memoryStore()
-  const state = createProjectState({
-    store,
-    now: () => Date.parse(AT),
-    runCommand: () => ({ code: 0, output: 'ok' }),
+  // 世界由 test/world.js 搭；这里只覆盖进程号与子对话。
+  return approved({
     processId,
+    acceptance: checked(['一条']),
     runChild: runChild ?? (async () => DONE),
   })
-  state.startProject({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) })
-  state.submitPlan({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] })
-  state.approvePlan({ by: 'user' })
-  return { store, state }
 }
 
 test('派分时写入在飞台账，回报之后台账清除', async () => {
