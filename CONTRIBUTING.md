@@ -23,7 +23,8 @@ node scripts/pack-check.js # 打包清单自检
 
 | 文件 | 负责什么 |
 | --- | --- |
-| `index.js` | 宿主半入口：注册命令与工具、写它们的 schema、把会话接到状态机上 |
+| `index.js` | 宿主半入口：注册命令、把会话接到状态机上 |
+| `lib/tool-defs.js` | 七个工具的 schema 与回话（模型看到的契约） |
 | `lib/host.js` | 平台适配器：子对话、git 快照、来源校验、读文件、写日志、面板路由、引导与技能注册 |
 | `client.js` | 浏览器半：项目面板（手写、零构建） |
 | `lib/project-state.js` | 状态机与校验器（本项目的心脏） |
