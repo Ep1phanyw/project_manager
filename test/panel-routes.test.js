@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import {
   PANEL_PREFIX,
   createAwaitingApi,
+  createDiagApi,
   createGateHandler,
   createPanelApi,
   registerPanelRoutesOn,
@@ -37,6 +38,25 @@ async function call(api, path, { method = 'GET' } = {}) {
   const response = await api.handle(new Request(`http://local${path}`, { method }))
   return { status: response.status, body: await response.json() }
 }
+
+// ── /diag：浏览器半的自检上报，排查「提示点不亮」用 ─────────
+
+test('/diag 收下客户端的自检，并读得回来', async () => {
+  const api = createDiagApi()
+
+  await call(api, `${PANEL_PREFIX}/diag?event=watch-start&paths=0`)
+  await call(api, `${PANEL_PREFIX}/diag?event=scan&result=ok&waiting=1&total=9`)
+
+  const { status, body } = await call(api, `${PANEL_PREFIX}/diag`)
+
+  assert.equal(status, 200)
+  assert.equal(body.event, undefined)
+  assert.deepEqual(
+    body.events.map((item) => item.event),
+    ['watch-start', 'scan'],
+  )
+  assert.deepEqual(body.events[1].detail, { result: 'ok', waiting: '1', total: '9' })
+})
 
 // ── /awaiting：告诉浏览器「哪些工作区有项目在等」────────────
 

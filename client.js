@@ -171,6 +171,7 @@ window.__ModuleLoader__.load({
       return selector({ items: [] })
     }
 
+
     /** 一个工作区的项目列表里，有没有行在等用户（宿主已经在行上算了 waiting）。 */
     function hasWaiting(payload) {
       const items = (payload && payload.projects) || []
@@ -236,6 +237,7 @@ window.__ModuleLoader__.load({
     function startWaitingWatch(paths) {
       let stopped = false
       let running = false
+      beacon('watch-start', { paths: String(paths.length) })
 
       /** 退路：没有 /awaiting（老宿主）时，按已知工作区逐个读。 */
       function scanPerWorkspace() {
@@ -247,6 +249,7 @@ window.__ModuleLoader__.load({
           }
           if (index >= paths.length) {
             running = false
+            beacon('scan-fallback', { paths: String(paths.length) })
             publishWaiting(next)
             return
           }
@@ -278,13 +281,19 @@ window.__ModuleLoader__.load({
             // 宿主答不了，或者它说一个工作区都没有（可能是刚启动）：
             // 只要我们自己知道路径就亲自去看一眼。
             if (byPath === null || (Object.keys(byPath).length === 0 && paths.length > 0)) {
+              beacon('scan', { result: byPath === null ? 'unsupported' : 'empty' })
               scanPerWorkspace()
               return
             }
+            const waiting = Object.keys(byPath).filter(function (path) {
+              return byPath[path] === true
+            })
+            beacon('scan', { result: 'ok', waiting: String(waiting.length), total: String(Object.keys(byPath).length) })
             publishWaiting(byPath)
           })
-          .catch(function () {
+          .catch(function (error) {
             running = false
+            beacon('scan-failed', { message: messageOf(error).slice(0, 80) })
             if (!stopped) scanPerWorkspace()
           })
       }
@@ -335,6 +344,18 @@ window.__ModuleLoader__.load({
     function messageOf(error) {
       if (error && typeof error.message === 'string') return error.message
       return String(error)
+    }
+
+    /** 自检上报：只在排查「提示点不亮」这类只在浏览器里发生的问题时用，失败就当没发生。 */
+    function beacon(event, detail) {
+      try {
+        const query = new URLSearchParams(Object.assign({ event: event }, detail || {}))
+        fetch(API + '/diag?' + query.toString(), {
+          headers: { accept: 'application/json' },
+        }).catch(function () {})
+      } catch (error) {
+        // 上报失败不影响任何功能
+      }
     }
 
     function newestFirst(items) {
@@ -1212,27 +1233,9 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function PanelIcon(props) {
-      // 侧栏图标一直在：全局扫描挂在它身上，提示点不必等用户打开面板。
-      const useWorkspaces = (props && props.useWorkspaces) || useEmptyWorkspaces
-      const workspaces = useWorkspaces(function (snapshot) {
-        return snapshot.items
-      })
+    function PanelIcon() {
+      // 全局扫描在插件加载时就起来了（见 apply），这里只订阅结果、画点。
       const waiting = useWaiting()
-
-      const known = scanPlan(workspaces)
-      const paths = known.length > 0 ? known : recallWorkspaces()
-      const watchKey = paths.join('\n')
-      if (known.length > 0) rememberWorkspaces(workspaces)
-
-      React.useEffect(
-        function () {
-          // 宿主知道所有工作区，所以即便这里一个都没拿到也要问一次。
-          return startWaitingWatch(watchKey === '' ? [] : watchKey.split('\n'))
-        },
-        [watchKey],
-      )
-
       return h(
         'span',
         { style: { position: 'relative', display: 'block' } },
@@ -1265,6 +1268,16 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
+        beacon('apply')
+        // 提示点的全局扫描：挂在插件加载上，既不依赖某个组件先挂载，
+        // 也不依赖图标能不能拿到工作区列表 —— 工作区清单由宿主的 /awaiting 给。
+        ctx.effect(
+          function () {
+            return startWaitingWatch(recallWorkspaces())
+          },
+          'project_manager: waiting watch',
+        )
+
         ctx.effect(
           function () {
             return ctx.locale.register(NS, { zh: { panel: '项目面板' } })

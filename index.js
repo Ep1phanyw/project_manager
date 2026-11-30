@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { join, resolve, sep } from 'node:path'
 
 import { formatStatus } from './lib/format.js'
-import { PANEL_PREFIX, createAwaitingApi, createGateHandler, createPanelApi, registerPanelRoutesOn } from './lib/panel-routes.js'
+import { PANEL_PREFIX, createAwaitingApi, createDiagApi, createGateHandler, createPanelApi, registerPanelRoutesOn } from './lib/panel-routes.js'
 import { EVIDENCE_TYPES, createProjectState } from './lib/project-state.js'
 import { createProjectReader } from './lib/project-reader.js'
 import { createFsStore } from './lib/store.js'
@@ -855,6 +855,7 @@ function registerPanelRoutes(ctx, stateAt) {
     createState: ({ workspace }) => stateAt(workspace, null),
   })
   const gate = createGateHandler(api)
+  const diag = createDiagApi()
 
   // 侧栏提示点的全局扫描：宿主知道所有工作区（注册表），浏览器半不必自己找。
   const awaiting = createAwaitingApi({
@@ -882,6 +883,7 @@ function registerPanelRoutes(ctx, stateAt) {
     { kind: 'exact', path: `${PANEL_PREFIX}/projects`, auth: 'anonymous', resource: (request) => api.handle(request) },
     { kind: 'exact', path: `${PANEL_PREFIX}/project`, auth: 'anonymous', resource: (request) => api.handle(request) },
     { kind: 'exact', path: `${PANEL_PREFIX}/awaiting`, auth: 'anonymous', resource: (request) => awaiting.handle(request) },
+    { kind: 'exact', path: `${PANEL_PREFIX}/diag`, auth: 'anonymous', resource: (request) => diag.handle(request) },
     { kind: 'exact', path: `${PANEL_PREFIX}/gate`, auth: 'anonymous', handler: gate },
   ])
 }
