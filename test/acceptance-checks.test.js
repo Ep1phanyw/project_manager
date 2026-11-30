@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
+import { world } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -12,11 +13,7 @@ const REPORT = {
 }
 
 function machine(store = memoryStore()) {
-  return createProjectState({ runCommand: () => ({ code: 0, output: 'ok' }),
-    store,
-    now: () => Date.parse(AT),
-    runChild: async () => REPORT,
-  })
+  return world({ store, runChild: async () => REPORT }).state
 }
 
 const COMMAND = {

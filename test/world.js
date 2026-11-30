@@ -58,14 +58,20 @@ export function world({
   processId = undefined,
   strayCheck = null,
   runChild = null,
+  runCommand = null,
+  ...rest
 } = {}) {
   const state = createProjectState({
     store,
     now,
     processId,
     strayCheck,
-    runCommand: (command) => ({ code: failing.includes(command) ? 1 : 0, output: command }),
+    runCommand:
+      runCommand ??
+      ((command) => ({ code: failing.includes(command) ? 1 : 0, output: command })),
     runChild: runChild ?? (async () => ({ ok: true, report })),
+    // 其余注入原样转发：想测写日志、读文件、快照的用例照旧能注入。
+    ...rest,
   })
 
   return { store, state }

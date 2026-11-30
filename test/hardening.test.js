@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
+import { world } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -17,12 +18,7 @@ const commandCheck = (text, extra = {}) => ({
 })
 
 function machine(store, options = {}) {
-  return createProjectState({
-    store,
-    now: () => Date.parse(AT),
-    runChild: async () => DONE,
-    ...options,
-  })
+  return world({ store, runChild: async () => DONE, ...options }).state
 }
 
 test('旧文件里没写输出断言的命令检查仍然读得出来（按允许空输出处理）', () => {

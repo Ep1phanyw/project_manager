@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked, judged } from './fixtures.js'
+import { approved } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -13,22 +14,20 @@ const DONE_REPORT = {
 }
 
 function scenario(responses = [DONE_REPORT], { failing = false } = {}) {
-  const store = memoryStore()
-  const state = createProjectState({
-    runCommand: () => ({ code: failing ? 1 : 0, output: failing ? '断言失败：期望 2 得到 1' : 'ok' }),
-    store,
-    now: () => Date.parse(AT),
-    runChild: async () => responses.shift() ?? DONE_REPORT,
-  })
-  state.startProject({ name: 'demo', goal: '把登录流程做出来', acceptance: checked(['能登录']) })
-  state.submitPlan({
+  // 世界由 test/world.js 搭；命令输出文案要与用例里的断言一致，所以显式注入。
+  return approved({
+    goal: '把登录流程做出来',
+    acceptance: checked(['能登录']),
     parts: [
       { title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] },
       { title: '接后端', dependsOn: ['P1'], files: ['src/api.js'], evidence: 'test', covers: ['AC-1'] },
     ],
+    runCommand: () => ({
+      code: failing ? 1 : 0,
+      output: failing ? '断言失败：期望 2 得到 1' : 'ok',
+    }),
+    runChild: async () => responses.shift() ?? DONE_REPORT,
   })
-  state.approvePlan({ by: 'user' })
-  return { store, state }
 }
 
 test('子对话报完成后不会自动算完成，依赖它的部分仍然派不出去', async () => {
