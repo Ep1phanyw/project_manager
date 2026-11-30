@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
+import { world } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -19,14 +20,12 @@ function acceptance(count) {
 }
 
 function machine(store, { parts = [], maxParallel = 3, capacity = null, runChild } = {}) {
-  return createProjectState({
+  return world({
     store,
-    now: () => Date.parse(AT),
-    runCommand: () => ({ code: 0, output: 'ok' }),
-    runChild: runChild ?? (async () => DONE),
     maxParallel,
     capacity,
-  })
+    runChild: runChild ?? (async () => DONE),
+  }).state
 }
 
 function projectWith(parts, count = parts.length) {

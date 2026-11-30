@@ -5,6 +5,7 @@ import { formatStatus } from '../lib/format.js'
 import { parseRecords, renderRecords } from '../lib/records.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
+import { approved } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -21,17 +22,7 @@ function setup({
   runChild = async () => ({ ok: true, report: DONE }),
   strayCheck = null,
 } = {}) {
-  const state = createProjectState({
-    store,
-    now: () => Date.parse(AT),
-    runCommand: () => ({ code: 0, output: 'ok' }),
-    runChild,
-    strayCheck,
-  })
-  state.startProject({ name: 'demo', goal: '做点事', acceptance: checked(['能登录']) })
-  state.submitPlan({ parts: PLAN })
-  state.approvePlan({ by: 'user' })
-  return { store, state }
+  return approved({ store, acceptance: checked(['能登录']), parts: PLAN, runChild, strayCheck })
 }
 
 /** 等到盘上出现（或满足）某个条件，最多等一会儿。 */

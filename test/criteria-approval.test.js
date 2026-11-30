@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
+import { approved } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -34,29 +35,17 @@ function acceptanceFile(checks) {
 }
 
 function scenario() {
-  const store = memoryStore()
-  const state = createProjectState({
-    store,
-    now: () => Date.parse(AT),
-    runCommand: () => ({ code: 0, output: 'ok' }),
-    runChild: async () => DONE,
-    preRun: false,
-  })
-
-  state.startProject({
-    name: 'demo',
+  // 世界由 test/world.js 搭；这两条用例要的就是「一条标准一个部分」。
+  return approved({
     goal: '把两件事做出来',
     acceptance: [criterion('甲', 'check-a'), criterion('乙', 'check-b')],
-  })
-  state.submitPlan({
     parts: [
       { title: '做甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] },
       { title: '做乙', files: ['b.js'], evidence: 'test', covers: ['AC-2'] },
     ],
+    runChild: async () => DONE,
+    preRun: false,
   })
-  state.approvePlan({ by: 'user' })
-
-  return { store, state }
 }
 
 test('改一条检查：只有这一条待批准，另一条的标准照常能派', async () => {

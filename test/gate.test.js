@@ -17,6 +17,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
+import { world } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -62,15 +63,13 @@ const partsLeft = (count) => `还有 ${count} 个部分没验收通过，现在�
 function scenario({ parts = ONE_PART, protectedFiles = [], processId = 'pid-1', plan = true } = {}) {
   const files = { [CONTRACT_FILE]: CONTRACT_HASH }
   const store = memoryStore()
-  const state = createProjectState({
+  const state = world({
     store,
-    now: () => Date.parse(AT),
-    runCommand: () => ({ code: 0, output: 'ok' }),
-    runChild: async () => DONE,
     processId,
+    runChild: async () => DONE,
     // 只有契约用例需要它；没有契约的项目不会调到这里。
     fileHash: (path) => files[path] ?? null,
-  })
+  }).state
 
   state.startProject({
     name: 'demo',
