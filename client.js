@@ -103,8 +103,7 @@ window.__ModuleLoader__.load({
         border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 55%,transparent) !important}
       .pp-reason:focus{outline:none;border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 55%,transparent) !important}
       .pp-result{margin-top:8px;font-size:12px;line-height:1.6}
-      /* 点画在图标框**里面**的右下角：画到框外会被侧栏裁掉。
-         用警告色而不是品牌色 —— 主题的品牌色在这套主题里几乎与图标同色，看不出来。 */
+      /* 兜底：万一有地方还在用绝对定位的点，画在框内右下角，别画到框外被裁。 */
       .pp-dot{position:absolute;right:0;bottom:0;width:7px;height:7px;border-radius:50%;
         background:var(--dsw-alias-state-warn-primary,#d97706);
         box-shadow:0 0 0 1.5px var(--dsw-alias-bg-base,transparent)}
@@ -125,6 +124,9 @@ window.__ModuleLoader__.load({
      * 只看每行的 `waiting` 标记（宿主算好的「裁决非空」）。
      */
     const waitingStore = { any: false, byPath: {}, listeners: new Set() }
+
+    /** 当前正在跑的扫描器；面板提交完裁决后可以催它一次。 */
+    let triggerScan = null
 
     function sameWaiting(left, right) {
       const keys = Object.keys(left)
@@ -240,7 +242,6 @@ window.__ModuleLoader__.load({
       let stopped = false
       let running = false
       beacon('watch-start', { paths: String(paths.length) })
-
       /** 退路：没有 /awaiting（老宿主）时，按已知工作区逐个读。 */
       function scanPerWorkspace() {
         const next = Object.assign({}, waitingStore.byPath)
@@ -301,6 +302,8 @@ window.__ModuleLoader__.load({
       }
 
       scan()
+      // 面板刚提交完裁决时可以立刻催一次，不必等下一个 5 秒。
+      triggerScan = scan
       const timer = setInterval(scan, WORKSPACE_POLL_MS)
       function onFocus() {
         scan()
@@ -308,18 +311,15 @@ window.__ModuleLoader__.load({
       window.addEventListener('focus', onFocus)
       return function () {
         stopped = true
+        triggerScan = null
         clearInterval(timer)
         window.removeEventListener('focus', onFocus)
       }
     }
 
-    /** 面板读完当前项目后，把这一个工作区的结论立刻告诉提示点，不必等下一轮扫描。 */
-    function reportWaiting(path, waiting) {
-      if (typeof path !== 'string' || path === '') return
-      if (waitingStore.byPath[path] === waiting) return
-      const next = Object.assign({}, waitingStore.byPath)
-      next[path] = waiting
-      publishWaiting(next)
+    /** 马上重扫一次（面板提交完裁决后调用）。 */
+    function refreshWaiting() {
+      if (typeof triggerScan === 'function') triggerScan()
     }
 
     /**
@@ -1004,17 +1004,8 @@ window.__ModuleLoader__.load({
         [chosen, selected, tick],
       )
 
-      // 面板读到的最新结论直接喂给提示点：不必等下一轮全局扫描。
-      React.useEffect(
-        function () {
-          if (chosen === null) return
-          if (detail.status !== 'ready') return
-          // 手里还是上一个项目的旧详情：先别动，等新详情到了再说。
-          if (!detailBelongsTo(detail.payload, selected)) return
-          reportWaiting(chosen, waitingIn(detail.payload))
-        },
-        [chosen, selected, detail],
-      )
+      // 面板读到的最新结论不再直接写进提示点：一个项目的结论不等于整个工作区的
+      // 结论（同一工作区里还有别的项目在等）。提示点只信宿主 /awaiting 的汇总。
 
       // 换项目时清掉上一个项目的裁决草稿与结果，并让还在路上的提交作废。
       React.useEffect(
@@ -1069,6 +1060,8 @@ window.__ModuleLoader__.load({
                 setGateReason('')
                 setGateResult({ ok: true, key: key, text: payload.text || '已提交' })
                 refreshNow()
+                // 裁决刚变，提示点别等下一个 5 秒。
+                refreshWaiting()
               } else {
                 setGateResult({
                   ok: false,
@@ -1266,8 +1259,18 @@ window.__ModuleLoader__.load({
           h('rect', { x: 1.5, y: 2.5, width: 13, height: 11, rx: 2, fill: 'none', stroke: 'currentColor', strokeWidth: 1.2 }),
           h('path', { d: 'M1.5 6h13', stroke: 'currentColor', strokeWidth: 1.2 }),
           h('path', { d: 'M5.5 6v7.5', stroke: 'currentColor', strokeWidth: 1.2 }),
+          // 点画在 viewBox **里面**：不依赖 CSS 定位，侧栏也裁不掉。
+          waiting.any
+            ? h('circle', {
+                cx: 12.5,
+                cy: 12.5,
+                r: 3,
+                fill: 'var(--dsw-alias-state-warn-primary,#d97706)',
+                stroke: 'var(--dsw-alias-bg-base,#fff)',
+                strokeWidth: 1,
+              })
+            : null,
         ),
-        waiting.any ? h('span', { className: 'pp-dot', 'aria-hidden': true }) : null,
       )
     }
 
