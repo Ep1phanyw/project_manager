@@ -107,10 +107,6 @@ window.__ModuleLoader__.load({
         border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 55%,transparent) !important}
       .pp-reason:focus{outline:none;border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 55%,transparent) !important}
       .pp-result{margin-top:8px;font-size:12px;line-height:1.6}
-      /* 兜底：万一有地方还在用绝对定位的点，画在框内右下角，别画到框外被裁。 */
-      .pp-dot{position:absolute;right:0;bottom:0;width:7px;height:7px;border-radius:50%;
-        background:var(--dsw-alias-state-warn-primary,#d97706);
-        box-shadow:0 0 0 1.5px var(--dsw-alias-bg-base,transparent)}
       .pp-ws-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-left:auto;
         flex:0 0 auto;vertical-align:middle;background:var(--dsw-alias-state-warn-primary,#d97706)}
       .pp-candidates{display:flex;flex-direction:column;gap:8px;margin-top:10px}
@@ -245,6 +241,7 @@ window.__ModuleLoader__.load({
     function startWaitingWatch(paths) {
       let stopped = false
       let running = false
+      let lastReport = ''
       beacon('watch-start', { paths: String(paths.length) })
       /** 退路：没有 /awaiting（老宿主）时，按已知工作区逐个读。 */
       function scanPerWorkspace() {
@@ -295,7 +292,12 @@ window.__ModuleLoader__.load({
             const waiting = Object.keys(byPath).filter(function (path) {
               return byPath[path] === true
             })
-            beacon('scan', { result: 'ok', waiting: String(waiting.length), total: String(Object.keys(byPath).length) })
+            // 只在结论变化时上报：每 5 秒一条会把自检日志刷满，也白花一次请求。
+            const summary = waiting.join(',') + '|' + Object.keys(byPath).length
+            if (summary !== lastReport) {
+              lastReport = summary
+              beacon('scan', { result: 'ok', waiting: String(waiting.length), total: String(Object.keys(byPath).length) })
+            }
             publishWaiting(byPath)
           })
           .catch(function (error) {
