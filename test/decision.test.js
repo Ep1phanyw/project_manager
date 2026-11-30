@@ -226,8 +226,7 @@ test('收尾验收的五种进度：未到、待跑、等确认、被打回、�
   state.declineAcceptance({ by: 'user', reason: '还差一条' })
   assert.deepEqual(state.status().project.acceptanceStage, {
     state: 'returned',
-    // 打回的理由目前读不回（记录里的 `reason` 不落盘），所以这里是空。
-    reason: '',
+    reason: '还差一条',
   })
 
   state.acceptRun({ summary: '重跑过了', evidence: ['node test/run.js 通过'] })

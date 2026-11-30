@@ -649,7 +649,7 @@ export function apply(ctx, config) {
           if (keyword === RESOLVE_KEYWORD) {
             const result = state.resolvePart({ by: 'user', project: targeted, reason: args })
             if (!result.ok) return { kind: 'error', text: result.problem }
-            return { kind: 'success', text: `部分 ${result.part.id} 的阻塞已解除，可以重新派分。` }
+            return { kind: 'success', text: `部分 ${result.part.id} 已解除，可以重新派分。` }
           }
 
           // 项目名可能带空格，所以这里用整行而不是第一个词。

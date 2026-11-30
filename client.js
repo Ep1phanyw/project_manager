@@ -241,13 +241,15 @@ window.__ModuleLoader__.load({
               { className: 'pp-meta', style: { marginTop: 4 } },
               '证据 ' + part.evidence + ' · 依赖 ' + dependsOn + ' · 文件 ' + (part.files.join('、') || '无'),
             ),
-            part.stray.length > 0
-              ? h(
-                  'div',
-                  { className: 'pp-warn' },
-                  '越界改动：' + part.stray.join('、') + (part.strayUnreliable ? '（并行期间不可靠，仅供参考）' : ''),
-                )
-              : null,
+            part.strayUnchecked
+              ? h('div', { className: 'pp-warn' }, '越界：没查成（不是 git 仓库，或 git 跑不起来）')
+              : part.stray.length > 0
+                ? h(
+                    'div',
+                    { className: 'pp-warn' },
+                    '越界改动：' + part.stray.join('、') + (part.strayUnreliable ? '（并行期间不可靠，仅供参考）' : ''),
+                  )
+                : null,
           )
         }),
       )
