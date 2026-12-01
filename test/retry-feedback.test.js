@@ -232,3 +232,16 @@ test('模型把理由写得一模一样也不算同样的失败 —— 只看集
 
   assert.equal(second.blocked, undefined, '理由相同、集合不同，不该判阻塞')
 })
+
+test('重试轮的提示词同样要求接口草案与接口变化：协议不因轮次松掉', async () => {
+  const { state, prompts } = scenario()
+
+  await state.dispatchNext()
+  state.verifyPart({ part: 'P1' })
+  await state.dispatchNext()
+
+  assert.match(prompts[0], /接口先讲清/)
+  assert.match(prompts[1], /上一轮这里没过/)
+  assert.match(prompts[1], /接口先讲清/)
+  assert.match(prompts[1], /以「接口变化：」开头的条目/)
+})

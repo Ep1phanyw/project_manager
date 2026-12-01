@@ -385,6 +385,47 @@ test('缺一轴也算不合规：三段一个都不能少', async () => {
   assert.equal(state.status().project.partStatus.P1, 'invalid')
 })
 
+test('报完成却缺「接口：」草案：判回报不合规、可重试', async () => {
+  const { state } = approvedProject(async () => ({
+    ok: true,
+    report: {
+      ...GOOD_REPORT,
+      review: {
+        ...REVIEW,
+        architecture: ['接口变化：没变 —— 没有动模块边界（lib/project-state.js:1551）'],
+      },
+    },
+  }))
+
+  const result = await state.dispatchNext()
+
+  assert.equal(result.ok, false)
+  assert.equal(result.retryable, true)
+  assert.match(result.problem, /接口先讲清/)
+  assert.match(result.problem, /接口：/)
+  assert.equal(state.status().project.partStatus.P1, 'invalid')
+})
+
+test('报完成却缺「接口变化：」回答：同样不合规、可重试', async () => {
+  const { state } = approvedProject(async () => ({
+    ok: true,
+    report: {
+      ...GOOD_REPORT,
+      review: {
+        ...REVIEW,
+        architecture: ['接口：dispatchNext 经 runChild 派分，入参 part，返回报告（lib/project-state.js:1551）'],
+      },
+    },
+  }))
+
+  const result = await state.dispatchNext()
+
+  assert.equal(result.ok, false)
+  assert.equal(result.retryable, true)
+  assert.match(result.problem, /接口变化：/)
+  assert.equal(state.status().project.partStatus.P1, 'invalid')
+})
+
 test('三段齐全且都带位置：收下，并落进 parts.md 的「### 审查」', async () => {
   const { store, state } = approvedProject(async () => ({ ok: true, report: GOOD_REPORT }))
 
@@ -433,6 +474,23 @@ test('派分提示词带四段：架构扫描、两轴自审、坏味道清单�
   assert.match(seen.prompt, /规格轴：对照部分标题/)
   assert.match(seen.prompt, /固定点（对照自己改动用）/)
   assert.match(seen.prompt, /git diff/)
+})
+
+test('派分提示词要求开工前写接口草案、收工时回答接口变化', async () => {
+  let seen = null
+  const { state } = approvedProject(async (task) => {
+    seen = task
+    return { ok: true, report: GOOD_REPORT }
+  })
+
+  await state.dispatchNext()
+
+  assert.match(seen.prompt, /接口先讲清/)
+  assert.match(seen.prompt, /以「接口：」开头的条目/)
+  assert.match(seen.prompt, /谁在调、入参、返回、错误、顺序约束/)
+  assert.match(seen.prompt, /以「接口变化：」开头的条目/)
+  assert.match(seen.prompt, /接口变深了、变浅了还是没变/)
+  assert.match(seen.prompt, /缺一条这次「完成」就判回报不合规/)
 })
 
 test('固定点写的是派分前的 HEAD 与已脏文件；拿不到就如实说', async () => {

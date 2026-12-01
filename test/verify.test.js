@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
+import { checkReport } from '../lib/report-rules.js'
 import { memoryStore } from './memory-store.js'
 import { checked, judged } from './fixtures.js'
 import { REVIEW, approved } from './world.js'
@@ -240,7 +241,11 @@ test('审查里写了问题，检查全过照样验收通过 —— 审查只记
       summary: '做完了',
       evidence: ['test：node --test 全绿（12 条）'],
       review: {
-        architecture: ['src/login.js 与 src/session.js 可以合成一个深模块（src/login.js）'],
+        architecture: [
+          '接口：verifyPart(part) 由主对话经工具调用；入参 part，返回 { ok, verdict }；错误走 problem（lib/project-state.js:738）',
+          '接口变化：变深 —— 验收结论仍只在 verifyPart 一处算（lib/project-state.js:738）',
+          'src/login.js 与 src/session.js 可以合成一个深模块（src/login.js）',
+        ],
         standards: ['src/login.js:12 命中了「重复的 switch/if 级联」（src/login.js）'],
         spec: ['AC-1 对应的行为补上了（src/login.js）'],
       },
@@ -281,4 +286,70 @@ test('老记录没有审查小节也能验收：它只是可选小节', () => {
 
   assert.equal(result.ok, true, result.problem)
   assert.equal(result.verdict, 'accepted')
+})
+
+// ── 接口先讲清：完成回报的架构轴 ────────────────────────────
+
+const REPORT_PART = { id: 'P1', evidence: 'test' }
+const REPORT_PROJECT = { records: [] }
+const DONE_BASE = { status: 'done', summary: '做完了', evidence: ['test：全绿'] }
+const DRAFT = '接口：verifyPart(part) 由主对话调用，入参 part，返回 { ok, verdict }，错误走 problem（lib/project-state.js:738）'
+const CHANGE = '接口变化：没变 —— 没有动模块边界（lib/project-state.js:738）'
+const FULL_REVIEW = {
+  architecture: [DRAFT, CHANGE],
+  standards: ['照仓库既有约定写（CONTRIBUTING.md）'],
+  spec: ['AC-1 覆盖到了（test/verify.test.js）'],
+}
+
+test('接口先讲清：缺「接口：」草案的完成回报被判不合规', () => {
+  const problem = checkReport(
+    { ...DONE_BASE, review: { ...FULL_REVIEW, architecture: [CHANGE] } },
+    REPORT_PART,
+    REPORT_PROJECT,
+  )
+
+  assert.match(problem, /接口先讲清/)
+  assert.match(problem, /接口：/)
+  assert.match(problem, /文件位置/)
+})
+
+test('接口先讲清：缺「接口变化：」回答的完成回报同样不合规', () => {
+  const problem = checkReport(
+    { ...DONE_BASE, review: { ...FULL_REVIEW, architecture: [DRAFT] } },
+    REPORT_PART,
+    REPORT_PROJECT,
+  )
+
+  assert.match(problem, /接口变化：/)
+})
+
+test('接口先讲清：两条都缺时一次说清，不留到下一轮', () => {
+  const problem = checkReport(
+    {
+      ...DONE_BASE,
+      review: { ...FULL_REVIEW, architecture: ['只是一条发现（lib/foo.js:1）'] },
+    },
+    REPORT_PART,
+    REPORT_PROJECT,
+  )
+
+  assert.match(problem, /接口：/)
+  assert.match(problem, /接口变化：/)
+})
+
+test('接口先讲清：两条齐全的完成回报收下', () => {
+  assert.equal(checkReport({ ...DONE_BASE, review: FULL_REVIEW }, REPORT_PART, REPORT_PROJECT), '')
+})
+
+test('接口先讲清：接口条目没写文件位置时，仍先被「每条都要带位置」挡住', () => {
+  const problem = checkReport(
+    {
+      ...DONE_BASE,
+      review: { ...FULL_REVIEW, architecture: ['接口：没写位置的草案', CHANGE] },
+    },
+    REPORT_PART,
+    REPORT_PROJECT,
+  )
+
+  assert.match(problem, /文件位置/)
 })
