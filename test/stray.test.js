@@ -98,6 +98,26 @@ test('未改动的仓库没有越界', () => {
   }
 })
 
+test('派分前就脏了的文件不算这一部分的越界，真的越界照报', () => {
+  const { dir, cleanup } = gitRepo()
+  try {
+    // 用户自己还没提交的改动：派分前就在那儿。
+    writeFileSync(join(dir, 'b.test.js'), 'test("b", () => {})\n// 用户自己改的\n')
+    const baseline = changedSinceHead(dir).map((change) => change.path)
+
+    // 这一部分又动了别人负责的文件。
+    writeFileSync(join(dir, 'src', 'x.js'), 'export const x = 2\n')
+
+    const stray = strayChanges(dir, ['a.js'], { baseline })
+
+    assert.equal(stray.length, 1, stray.join('、'))
+    assert.match(stray[0], /src\/x\.js/)
+    assert.doesNotMatch(stray.join('、'), /b\.test\.js/, '本来就脏的那个不该被指控')
+  } finally {
+    cleanup()
+  }
+})
+
 test('派分时把越界改动记进记录', async () => {
   const store = memoryStore()
   const state = createProjectState({ runCommand: () => ({ code: 0, output: 'ok' }),
@@ -120,6 +140,32 @@ test('派分时把越界改动记进记录', async () => {
 
   const latest = state.status().project.records.at(-1)
   assert.deepEqual(latest.stray, ['b.test.js（改动）'], '换个实例读回来也在')
+})
+
+test('状态机在派分前拍基线，并把它交给越界检查', async () => {
+  const seen = []
+  const state = createProjectState({ runCommand: () => ({ code: 0, output: 'ok' }),
+    store: memoryStore(),
+    runChild: async () => ({
+      ok: true,
+      report: { status: 'done', summary: '做完了', evidence: ['test：绿'] },
+    }),
+    dirtyPaths: () => ['b.test.js'],
+    strayCheck: (part, { baseline } = {}) => {
+      seen.push({ files: part.files, baseline })
+      return baseline?.includes('b.test.js') ? [] : ['b.test.js（改动）']
+    },
+  })
+
+  state.startProject({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) })
+  state.submitPlan({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] })
+  state.approvePlan({ by: 'user' })
+
+  const result = await state.dispatchNext()
+
+  assert.equal(result.ok, true, result.problem)
+  assert.deepEqual(seen[0].baseline, ['b.test.js'], '派分那一刻的脏文件要传下去')
+  assert.deepEqual(result.stray, [], '本来就脏的不算越界')
 })
 
 test('越界检查自己抛错时不影响派分', async () => {

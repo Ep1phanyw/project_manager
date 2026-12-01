@@ -28,7 +28,7 @@ import { readEvidenceTypes, readParallelLimit, readPreRun, readSnapshotMode } fr
 import { describeCapabilities, detectCapabilities, subagentsOf } from './lib/capabilities.js'
 import { createFingerprinter } from './lib/fingerprint.js'
 import { FLOW, flowSkillRegistrations } from './lib/skills.js'
-import { strayChanges } from './lib/git.js'
+import { changedSinceHead, strayChanges } from './lib/git.js'
 import { runCommandCapture } from './lib/exec.js'
 import { detectDshVersion, detectExpectedRange, formatDoctorReport } from './lib/doctor.js'
 import { workspaceContext } from './lib/workspace.js'
@@ -136,7 +136,9 @@ export function apply(ctx, config) {
       contextFiles: () => workspaceContext(workspace),
       snapshot: snapshotMode === 'off' ? null : snapshotter(workspace, snapshotMode),
       evidenceTypes,
-      strayCheck: (part) => strayChanges(workspace, part.files),
+      strayCheck: (part, { baseline } = {}) => strayChanges(workspace, part.files, { baseline }),
+      // 派分时先拍一张「已经脏了」的快照，越界才只报这一部分造成的改动。
+      dirtyPaths: () => changedSinceHead(workspace)?.map((change) => change.path) ?? null,
       // 项目级整体检查与逐条检查跑的是同一条受控通道。
       runVerify: runInWorkspace,
       runCommand: runInWorkspace,
