@@ -21,7 +21,7 @@ import {
 } from './lib/host.js'
 import { createProjectState } from './lib/project-state.js'
 import { createFsStore } from './lib/store.js'
-import { registerTools } from './lib/tool-defs.js'
+import { TOOL_FLOW_SKILL, registerTools } from './lib/tool-defs.js'
 
 import { readEvidenceTypes, readParallelLimit, readPreRun, readSnapshotMode } from './lib/config.js'
 import { describeCapabilities, detectCapabilities, subagentsOf } from './lib/capabilities.js'
@@ -40,29 +40,9 @@ export const name = 'dsh-project-manager-plugin'
  */
 export const inject = ['commands', 'tools', 'workingDirectory']
 
-const TOOL_START = 'manager_start'
-const TOOL_PLAN = 'manager_plan'
-const TOOL_RUN = 'manager_run'
-const TOOL_VERIFY = 'manager_verify'
-const TOOL_BLOCK = 'manager_block'
-const TOOL_ACCEPT = 'manager_accept'
-const TOOL_FLOW_SKILL = 'manager_flow_skill'
 const COMMAND_NAME = 'manager'
 
 
-/** 两个工具的结果形状一致：一句给人看的话。 */
-const TEXT_OUTPUT = {
-  schema: {
-    type: 'object',
-    properties: {
-      ok: { type: 'boolean' },
-      text: { type: 'string' },
-    },
-    required: ['ok', 'text'],
-    additionalProperties: false,
-  },
-  render: (_args, value) => [{ type: 'text', text: String(value?.text ?? '') }],
-}
 
 export function apply(ctx, config) {
   // 版本跨度放宽之后，先确认这个 DSH 版本给的能力还在：
@@ -178,21 +158,7 @@ export function apply(ctx, config) {
   registerTools({
     ctx,
     stateFor,
-    deps: {
-      registerTool,
-      textOutput: TEXT_OUTPUT,
-      commandName: COMMAND_NAME,
-      evidenceTypes,
-      tools: {
-        TOOL_START,
-        TOOL_PLAN,
-        TOOL_RUN,
-        TOOL_VERIFY,
-        TOOL_BLOCK,
-        TOOL_ACCEPT,
-        TOOL_FLOW_SKILL,
-      },
-    },
+    deps: { commandName: COMMAND_NAME, evidenceTypes },
   })
   registerCommand({
     ctx,
@@ -206,25 +172,3 @@ export function apply(ctx, config) {
   })
 }
 
-/**
- * 七个工具的接线是一样的：解析会话工作区 → 交给状态机 → 失败就抛错。
- * 抛错而不是返回 ok:false，是为了让护栏落在工具返回值上：模型看到的是一次失败。
- */
-function registerTool(ctx, stateFor, { name, description, parameters, run }) {
-  ctx.effect(
-    () =>
-      ctx.tools.register({
-        name,
-        description,
-        parameters,
-        output: TEXT_OUTPUT,
-        async execute(args, exec) {
-          const state = await stateFor(exec.agent)
-          const result = await run(args, state, exec)
-          if (!result.ok) throw new Error(result.problem)
-          return { ok: true, text: result.text }
-        },
-      }),
-    `project_manager: ${name} tool`,
-  )
-}

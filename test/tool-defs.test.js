@@ -10,27 +10,19 @@ import { registerTools } from '../lib/tool-defs.js'
  * 所以这里按契约逐条核对，而不是只数个数。
  */
 
-const TOOLS = {
-  TOOL_START: 'manager_start',
-  TOOL_PLAN: 'manager_plan',
-  TOOL_RUN: 'manager_run',
-  TOOL_VERIFY: 'manager_verify',
-  TOOL_BLOCK: 'manager_block',
-  TOOL_ACCEPT: 'manager_accept',
-  TOOL_FLOW_SKILL: 'manager_flow_skill',
-}
 
 function registered(overrides = {}) {
   const list = []
+  const ctx = {
+    effect: (fn) => fn(),
+    tools: { register: (definition) => list.push(definition) },
+  }
   registerTools({
-    ctx: {},
+    ctx,
     stateFor: () => ({}),
     deps: {
-      registerTool: (ctx, stateFor, definition) => list.push(definition),
-      textOutput: { schema: { type: 'object' } },
       commandName: 'manager',
       evidenceTypes: ['test', 'build'],
-      tools: TOOLS,
       ...overrides,
     },
   })
@@ -68,7 +60,7 @@ test('每份 schema 都是严格对象：描述非空、不许额外字段，必
     for (const key of parameters.required ?? []) {
       assert.ok(parameters.properties[key], `${definition.name} 的必填项「${key}」不在 properties 里`)
     }
-    assert.equal(typeof definition.run, 'function')
+    assert.equal(typeof definition.execute, 'function')
   }
 })
 

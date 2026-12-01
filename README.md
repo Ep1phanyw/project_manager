@@ -210,7 +210,7 @@
 |---|---|
 | `index.js` | 宿主半入口：注册命令、把会话接到状态机上 |
 | `lib/command.js` | `/manager` 命令：十三个关键字的分派与回话 |
-| `lib/tool-defs.js` | 七个工具的 schema 与回话：模型看到的契约 |
+| `lib/tool-defs.js` | 七个工具的 schema、名字与输出契约：模型看到的契约 |
 | `lib/host.js` | 平台适配器：子对话、git 快照、来源校验、读文件、写日志、面板路由、引导 |
 | `client.js` | 浏览器半：项目面板（手写、零构建，由 DSH 模块加载器注册） |
 | `lib/project-state.js` | 状态机：启动、计划、审批、派分、验收、收尾与迁移 |
