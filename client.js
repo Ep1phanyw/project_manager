@@ -27,14 +27,13 @@ window.__ModuleLoader__.load({
       .pp-page{height:100%;display:flex;flex-direction:column;box-sizing:border-box;padding:18px 32px 0;
         color:var(--dsw-alias-label-primary,inherit);font:inherit}
       /* 顶部这一条固定在页面上方：下面内容自己滚，标题与按钮不会跟着滚走。 */
-      .pp-head{flex:0 0 auto;display:flex;flex-direction:column;gap:6px;padding-bottom:12px;
+      .pp-head{flex:0 0 auto;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;
+        padding-bottom:12px;
         border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
-      /* 标题与全部按钮都在左上角：右上角那组窗口按钮盖不到这里。 */
-      .pp-head-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
       .pp-title{margin:0;font-size:18px;font-weight:600;line-height:1.4}
-      .pp-intro{margin:0;font-size:13px;line-height:1.6;max-width:56em;
+      .pp-intro{margin:6px 0 0;font-size:13px;line-height:1.6;max-width:56em;
         color:var(--dsw-alias-label-secondary,inherit)}
-      .pp-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .pp-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0}
       .pp-scroll{flex:1;min-height:0;overflow-y:auto;padding:16px 0 40px}
       /* 标准 / 活再多也各自成一小块可下滑的区域：不用一路拖到页面底部。 */
       .pp-scroll-box{max-height:36vh;overflow-y:auto;overscroll-behavior:contain;padding-right:6px}
@@ -137,7 +136,9 @@ window.__ModuleLoader__.load({
         overflow:auto;padding:22px 24px 32px;background:var(--dsw-alias-bg-overlay,#fff);
         border-left:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 55%,transparent);
         box-shadow:-12px 0 32px rgba(0,0,0,.18)}
-      .pp-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+      .pp-drawer-head{display:flex;align-items:center;gap:12px}
+      /* 抽屉的按钮放左边：右上角是窗口自己的按钮区，放那儿会被盖住。 */
+      .pp-drawer-actions{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
       .pp-doctor{margin:10px 0 0;padding:10px 12px;border-radius:8px;overflow-wrap:anywhere;white-space:pre-wrap;
         font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
         background:var(--dsw-alias-bg-layer-2,transparent);
@@ -789,20 +790,21 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'pp-drawer-head' },
           h('h2', { className: 'pp-section', style: { margin: 0 } }, '自检'),
+        ),
+        // 按钮放左边：抽屉贴着屏幕右边，右上角正是窗口按钮的位置。
+        h(
+          'div',
+          { className: 'pp-drawer-actions' },
           h(
-            'div',
-            { className: 'pp-actions', style: { marginTop: 0 } },
-            h(
-              'button',
-              { type: 'button', className: 'pp-btn', disabled: loading, onClick: props.onRefresh },
-              '重新自检',
-            ),
-            h('button', { type: 'button', className: 'pp-btn', onClick: props.onClose }, '关闭'),
+            'button',
+            { type: 'button', className: 'pp-btn', disabled: loading, onClick: props.onRefresh },
+            '重新自检',
           ),
+          h('button', { type: 'button', className: 'pp-btn', onClick: props.onClose }, '关闭'),
         ),
         h(
           'p',
-          { className: 'pp-meta' },
+          { className: 'pp-meta', style: { marginTop: 10 } },
           '这一页只看不改，也不用先在对话里跑过 /manager。看到的内容和 /manager doctor 一样：插件版本、哪些功能能用、git 状态、装了哪些技能、当前设置。',
         ),
         body,
@@ -1331,51 +1333,44 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /**
-     * 顶部那一条：标题、工作区、自检、刷新全在左上角，并固定在页面上方。
-     * 右上角是窗口自己的按钮（最小化 / 还原 / 关闭），这边的按钮不能靠过去。
-     */
+    /** 顶部那一条：标题与说明在左，工作区 / 自检 / 刷新在右（布局照旧），整条固定在页面上方。 */
     function PanelHead(props) {
       return h(
         'div',
         { className: 'pp-head' },
         h(
           'div',
-          { className: 'pp-head-row' },
+          null,
           h('h1', { className: 'pp-title' }, '项目面板'),
-          h(
-            'div',
-            { className: 'pp-controls' },
-            props.workspaces.length === 0
-              ? null
-              : h(
-                  'label',
-                  { className: 'pp-label' },
-                  '工作区',
-                  h(WorkspacePicker, {
-                    workspaces: props.workspaces,
-                    chosen: props.chosen,
-                    waitingByPath: props.waitingByPath,
-                    onPick: props.onPick,
-                  }),
-                ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'pp-btn',
-                'aria-expanded': props.doctorOpen,
-                onClick: props.onToggleDoctor,
-              },
-              '自检',
-            ),
-            h('button', { type: 'button', className: 'pp-btn', onClick: props.onRefresh }, '刷新'),
-          ),
+          h('p', { className: 'pp-intro' }, '项目做到哪一步、哪一步在等你，都摊在这里。检查由插件自己跑、结论由插件自己算 —— 这一页只如实显示。'),
         ),
         h(
-          'p',
-          { className: 'pp-intro' },
-          '项目做到哪一步、哪一步在等你，都摊在这里。检查由插件自己跑、结论由插件自己算 —— 这一页只如实显示。',
+          'div',
+          { className: 'pp-controls' },
+          props.workspaces.length === 0
+            ? null
+            : h(
+                'label',
+                { className: 'pp-label' },
+                '工作区',
+                h(WorkspacePicker, {
+                  workspaces: props.workspaces,
+                  chosen: props.chosen,
+                  waitingByPath: props.waitingByPath,
+                  onPick: props.onPick,
+                }),
+              ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'pp-btn',
+              'aria-expanded': props.doctorOpen,
+              onClick: props.onToggleDoctor,
+            },
+            '自检',
+          ),
+          h('button', { type: 'button', className: 'pp-btn', onClick: props.onRefresh }, '刷新'),
         ),
       )
     }

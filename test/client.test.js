@@ -563,7 +563,7 @@ test('自检抽屉：报告原样显示，读不到就说清哪一步；全程�
 
 // ── 顶部：固定在页面上方，按钮全在左上角 ──────────────────
 
-test('顶部那一条：标题与工作区、自检、刷新都在左上那一排', () => {
+test('顶部那一条：标题与说明在左，工作区、自检、刷新在右（布局照旧）', () => {
   const head = pure.PanelHead({
     workspaces: [{ path: '/tmp/a', title: '甲', updatedAt: '2026-12-01T00:00:00.000Z' }],
     chosen: '/tmp/a',
@@ -579,18 +579,41 @@ test('顶部那一条：标题与工作区、自检、刷新都在左上那一�
     assert.ok(text.includes(label), label)
   }
 
-  // 自检与刷新和标题同在一排：右上角是窗口自己的按钮，它们不能靠过去。
-  const rows = findAll(head, (node) => node.props && node.props.className === 'pp-head-row')
-  assert.equal(rows.length, 1, '标题行只能有一条')
-  const rowText = textOf(rows[0])
-  assert.ok(rowText.includes('项目面板'))
-  assert.ok(rowText.includes('自检'))
-  assert.ok(rowText.includes('刷新'))
+  // 左标题、右按钮：控制区只放工作区、自检、刷新，标题不在里面。
+  const controls = findAll(head, (node) => node.props && node.props.className === 'pp-controls')
+  assert.equal(controls.length, 1, '工作区 / 自检 / 刷新在同一个控制区里')
+  const controlsText = textOf(controls[0])
+  for (const label of ['工作区', '自检', '刷新']) {
+    assert.ok(controlsText.includes(label), label)
+  }
+  assert.doesNotMatch(controlsText, /项目面板/)
 
-  // 按钮组也在这条标题行里，没有另起一处。
-  const controls = findAll(rows[0], (node) => node.props && node.props.className === 'pp-controls')
-  assert.equal(controls.length, 1)
-  assert.ok(textOf(controls[0]).includes('自检'))
+  assert.equal(
+    findAll(head, (node) => node.props && node.props.className === 'pp-head-row').length,
+    0,
+    '上一版把按钮全挪到左边的那排；布局已经恢复，不该再有',
+  )
+})
+
+test('自检抽屉：按钮在左边，右上角留给窗口按钮', () => {
+  const drawer = pure.DoctorDrawer({
+    state: { status: 'ready', payload: { ok: true, text: '正文' } },
+    onRefresh: noop,
+    onClose: noop,
+  })
+
+  // 标题行里不再放按钮：它贴着屏幕右边，右上角正是窗口按钮的位置。
+  const head = findAll(drawer, (node) => node.props && node.props.className === 'pp-drawer-head')
+  assert.equal(head.length, 1)
+  assert.equal(findAll(head[0], (node) => node.type === 'button').length, 0, '标题行里不放按钮')
+
+  // 按钮单独一行，靠左；顺序是「重新自检」「关闭」。
+  const actions = findAll(drawer, (node) => node.props && node.props.className === 'pp-drawer-actions')
+  assert.equal(actions.length, 1, '抽屉的按钮要有一个自己的行')
+  const buttons = findAll(actions[0], (node) => node.type === 'button')
+  assert.deepEqual(buttons.map((node) => textOf(node)), ['重新自检', '关闭'])
+
+  assert.match(pure.pageCss, /\.pp-drawer-actions\{[^}]*flex-wrap/)
 })
 
 test('顶部固定：页面分成「标题条 + 自己的滚动区」，不是整页一起滚', () => {
