@@ -23,22 +23,22 @@ node scripts/pack-check.js # 打包清单自检
 
 | 文件 | 负责什么 |
 | --- | --- |
-| `index.js` | 宿主半入口：注册命令与工具、把会话接到状态机上（174 行，只剩接线） |
+| `index.js` | 宿主半入口：注册命令与工具、把会话接到状态机上（123 行，只剩接线） |
 | `lib/command.js` | `/manager` 命令：十三个关键字的分派与回话 |
 | `lib/tool-defs.js` | 七个工具的 schema、名字、输出契约与注册适配器（模型看到的契约） |
-| `lib/host.js` | 平台适配器：子对话、git 快照、来源校验、读文件、写日志、面板路由、引导与技能注册 |
+| `lib/host.js` | 平台适配器：子对话、git 快照、来源校验、读文件、写日志、面板路由、自检装配、引导与技能注册 |
 | `client.js` | 浏览器半：项目面板（手写、零构建） |
 | `lib/project-state.js` | 状态机与校验器（本项目的心脏） |
 | `lib/read-state.js` | 只读路径：把项目解析成当前状态，只需要 store |
 | `lib/report-rules.js` | 回报与理由的规则：子对话的回报算不算数、打回要不要理由 |
 | `lib/phases.js` | 阶段枚举（读写两侧共用的那几个字符串） |
 | `lib/documents.js` | 状态文件的格式：project / acceptance / plan 与验收标准的渲染和解析、格式规则、契约与检查指纹 |
-| `lib/plan-rules.js` | 计划的规则：编号、依赖成环、文件集重叠、覆盖与契约 |
+| `lib/plan-rules.js` | 计划的规则：编号、依赖成环、文件集重叠、覆盖与契约、部分的定义指纹 |
 | `lib/criteria.js` | 验收标准的身份与四把指纹（内容/编号/检查/契约）——一起更新 |
-| `lib/text.js` | 文本与路径的几个纯函数（trim、归一、去空白列表） |
+| `lib/text.js` | 文本与路径的几个纯函数（trim、归一、去空白列表、项目名合法性） |
 | `lib/decision.js` | 「此刻等用户裁决什么」与收尾进度：判定只在这里 |
-| `lib/store.js` | markdown 落盘 |
-| `lib/commit.js` | 落盘接缝：写哪几份、按什么顺序、拼错 key 就报错 |
+| `lib/store.js` | markdown 落盘：读写与迁移前的备份，文件名与顺序都取自 commit 的文档清单 |
+| `lib/commit.js` | 落盘接缝与文档清单：有哪几份、叫什么名、按什么顺序、拼错 key 就报错 |
 | `lib/format.js` | 给人看的排版 |
 | `lib/panel-data.js`、`lib/panel-routes.js`、`lib/project-reader.js` | 面板的视图模型、路由、按工作区读取 |
 | `lib/skills.js` | 三个随包分发的技能 |

@@ -12,11 +12,11 @@ import { registerCommand } from './lib/command.js'
 import {
   bootstrap,
   childRunner,
+  doctorReport,
   originChecker,
   readWorkspaceFile,
   registerFlowSkills,
   registerPanelRoutes,
-  shadowedSkills,
   snapshotter,
   writeProjectLog,
 } from './lib/host.js'
@@ -25,12 +25,10 @@ import { createFsStore } from './lib/store.js'
 import { registerTools } from './lib/tool-defs.js'
 
 import { readEvidenceTypes, readParallelLimit, readPreRun, readSnapshotMode } from './lib/config.js'
-import { describeCapabilities, detectCapabilities, subagentsOf } from './lib/capabilities.js'
+import { subagentsOf } from './lib/capabilities.js'
 import { createFingerprinter } from './lib/fingerprint.js'
-import { FLOW, flowSkillRegistrations } from './lib/skills.js'
 import { changedSinceHead, strayChanges } from './lib/git.js'
 import { runCommandCapture } from './lib/exec.js'
-import { detectDshVersion, detectExpectedRange, formatDoctorReport } from './lib/doctor.js'
 import { workspaceContext } from './lib/workspace.js'
 
 export const name = 'dsh-project-manager-plugin'
@@ -58,60 +56,8 @@ export function apply(ctx, config) {
   registerFlowSkills(ctx)
   registerPanelRoutes(ctx, stateAt)
 
-  /** 把「这个版本到底给了什么」摊开 —— 坏在哪个接口上一眼看得到。 */
-  async function doctorReport(ctxRef, agent) {
-    const workspace = await ctxRef.workingDirectory.ensure(agent)
-    const git = runCommandCapture('git --version', { cwd: workspace })
-    const registrations = flowSkillRegistrations()
-    const skills = ctxRef.get?.('skills')
-
-    const detected = detectDshVersion()
-
-    // 四项核心能力先按纯函数算：在不在、缺了会怎样。
-    const available = detectCapabilities(ctxRef)
-
-    return formatDoctorReport({
-      version: detected.version,
-      versionSource: detected.source,
-      expected: detectExpectedRange(),
-      workspace,
-      projects: createFsStore(join(workspace, '.scratch')).listProjects(),
-      capabilities: [
-        ...describeCapabilities(available).map((item) => ({
-          name: item.name,
-          hard: item.hard,
-          ok: item.present,
-          note: item.consequence,
-        })),
-        {
-          name: 'sessionController.prompt',
-          ok: typeof ctxRef.get?.('sessionController')?.prompt === 'function',
-          note: '自动把流程排进会话要用',
-        },
-        {
-          name: 'skills.register',
-          ok: typeof skills?.register === 'function',
-          note: '随包分发技能要用',
-        },
-        {
-          name: 'skills.list',
-          ok: typeof skills?.list === 'function',
-          note: '检测技能被本机盖住要用',
-        },
-      ],
-      config: { snapshot: snapshotMode, evidenceTypes },
-      git: { ok: git.ok, note: git.ok ? git.output.split(/\r?\n/)[0] : git.output || '跑不起来' },
-      skills: {
-        original: FLOW.map((skill) => skill.name).filter((name) =>
-          registrations.some((item) => item.name === name),
-        ),
-        alias: FLOW.map((skill) => skill.alias).filter((name) =>
-          registrations.some((item) => item.name === name),
-        ),
-        shadowed: await shadowedSkills(ctxRef),
-      },
-    })
-  }
+  /** 自检要把当前配置带进去，所以在这里把配置绑上，装配本身在 lib/host.js。 */
+  const reportDoctor = (ctxRef, agent) => doctorReport(ctxRef, agent, { snapshotMode, evidenceTypes })
 
   /** 每次调用都按它所在会话的工作区解析状态目录，状态天然跟随会话。 */
   async function stateFor(agent) {
@@ -168,7 +114,7 @@ export function apply(ctx, config) {
     ctx,
     stateFor,
     deps: {
-      doctorReport,
+      doctorReport: reportDoctor,
       bootstrap,
       commandName: COMMAND_NAME,
     },

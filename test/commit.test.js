@@ -1,7 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { DOCUMENT_ORDER, createCommit } from '../lib/commit.js'
+import { createFsStore } from '../lib/store.js'
 import { memoryStore } from './memory-store.js'
 import { ACCEPTANCE, ONE_PART, recordingStore, world } from './world.js'
 
@@ -105,4 +109,39 @@ test('每个操作写哪几份文档：现状记录', async () => {
 
   state.abandonProject({ by: 'user', reason: '不做了' })
   assert.deepEqual(recorded.take(), ['project'])
+})
+
+// ── 文件存储：键与文件名只有一份来源 ──────────────────────
+
+test('文件存储的读、写、备份都跟同一张文档表走', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-store-'))
+  try {
+    const store = createFsStore(join(dir, '.scratch'))
+    store.write('demo', {
+      project: 'project 原文',
+      acceptance: 'acceptance 原文',
+      plan: 'plan 原文',
+      parts: 'parts 原文',
+      acceptanceRun: 'run 原文',
+    })
+
+    const back = store.read('demo')
+    assert.equal(back.project, 'project 原文')
+    assert.equal(back.acceptanceRun, 'run 原文', 'acceptanceRun 也要读得回来')
+
+    assert.equal(store.backup('demo', back), 'backup-v1')
+    assert.equal(store.backup('demo', back), 'backup-v1-2', '同名备份要递增，不覆盖已有备份')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('备份拼错文档键就报错，不静默少备份一份', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-store-'))
+  try {
+    const store = createFsStore(join(dir, '.scratch'))
+    assert.throws(() => store.backup('demo', { part: 'x' }), /不认识的文档「part」/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
