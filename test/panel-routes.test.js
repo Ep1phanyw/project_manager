@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -233,6 +233,7 @@ async function gate(api, { origin = 'http://local', host = 'local', body, path =
 function fakeState(overrides = {}) {
   const calls = []
   const api = createPanelApi({
+    notify: overrides.notify,
     createState: ({ workspace }) => ({
       workspace,
       approvePlan: (input) => {
@@ -312,6 +313,33 @@ test('确认、收尾验收、打回走同一个裁决入口，身份仍是用�
   )
   assert.equal(calls[0][1].by, 'user')
   assert.equal(calls[2][1].reason, '不行')
+})
+
+test('面板裁决成功之后把「用户刚做了什么」交出去；失败不交', async () => {
+  const notified = []
+  const { api } = fakeState({ notify: (payload) => notified.push(payload) })
+
+  const declined = await gate(api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'declinePart', part: 'P2', reason: '不行' },
+  })
+  assert.equal(declined.status, 200)
+
+  assert.equal(notified.length, 1, '一次裁决只通知一次')
+  assert.equal(notified[0].workspace, WORKSPACE)
+  assert.equal(notified[0].project, 'demo')
+  assert.equal(notified[0].action, 'declinePart')
+  assert.equal(notified[0].part, 'P2')
+  assert.equal(notified[0].reason, '不行')
+
+  // 裁决失败时不通知模型：失败只回面板。
+  const failing = fakeState({
+    notify: (payload) => notified.push(payload),
+    reject: { ok: false, problem: '驳回必须写理由' },
+  })
+  await gate(failing.api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'rejectPlan', reason: '' },
+  })
+  assert.equal(notified.length, 1, '失败的裁决不该通知')
 })
 
 test('路由只转发裁决给出的动作名：解除阻塞可指名部分，未知动作一律拒', async () => {
@@ -669,6 +697,133 @@ test('handler 壳：GET 回 405，跨源写回 403，正文非 JSON 回 400', as
   })
   await handle(broken.req, broken.res)
   assert.equal(broken.res.statusCode, 400)
+})
+
+/**
+ * 面板裁决后的唤醒：宿主侧按工作区找活跃会话发一行通知；
+ * 找不到会话就记「待通知」，裁决本身照常成功。
+ */
+function projectWithPlan(dir, name = 'demo') {
+  const state = createProjectState({
+    store: createFsStore(join(dir, '.scratch')),
+    runCommand: () => ({ code: 0, output: 'ok' }),
+  })
+  const started = state.startProject({ name, goal: '做点事', acceptance: judged(['能看见']) })
+  assert.equal(started.ok, true, started.problem)
+  const planned = state.submitPlan({
+    parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  assert.equal(planned.ok, true, planned.problem)
+  return started.slug
+}
+
+/** 装一份宿主半的面板路由：ctx 的 get 按名字给服务，形状与真实装配一致。 */
+function hostPanel({ services = {} } = {}) {
+  const registered = new Map()
+  const webServer = {
+    register: (route) => {
+      registered.set(route.path, route)
+      return () => {}
+    },
+  }
+  const ctx = {
+    get: (key) => (key === 'webServer' ? webServer : services[key]),
+    effect: (fn) => fn(),
+  }
+  registerPanelRoutes(
+    ctx,
+    (workspace) =>
+      createProjectState({
+        store: createFsStore(join(workspace, '.scratch')),
+        runCommand: () => ({ code: 0, output: 'ok' }),
+      }),
+    { doctorReport: (workspace) => `报告：${workspace}` },
+  )
+  return registered
+}
+
+async function gateOverHttp(routes, body) {
+  const exchange = fakeExchange({
+    headers: {
+      host: '127.0.0.1:56695',
+      origin: 'http://127.0.0.1:56695',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  })
+  await routes.get(`${PANEL_PREFIX}/gate`).handler(exchange.req, exchange.res)
+  return { status: exchange.res.statusCode, body: JSON.parse(exchange.res.body) }
+}
+
+test('面板点下的裁决也唤醒主对话：按工作区找到活跃会话就发一行带指令的通知', async () => {
+  const { dir, cleanup } = temp()
+  try {
+    const slug = projectWithPlan(dir)
+    const nudged = []
+    const seenFilters = []
+    const routes = hostPanel({
+      services: {
+        sessionQuery: {
+          filterSessions: async (filters) => {
+            seenFilters.push(filters)
+            return [
+              { header: { id: 'child-session', cwd: dir, origin: 'subagent' } },
+              { header: { id: 'main-session', cwd: dir } },
+            ]
+          },
+        },
+        sessionController: {
+          prompt: async (request) => {
+            nudged.push(request)
+          },
+        },
+      },
+    })
+
+    const response = await gateOverHttp(routes, {
+      workspace: dir,
+      name: slug,
+      gate: 'approvePlan',
+    })
+
+    assert.equal(response.status, 200)
+    assert.equal(response.body.ok, true)
+    // 只查这个工作区里活着的会话，而且是主对话，不是子对话。
+    assert.deepEqual(seenFilters[0], [
+      { kind: 'cwd', values: [dir] },
+      { kind: 'availability', values: ['live'] },
+    ])
+    assert.equal(nudged.length, 1, '面板裁决也要且只发一次通知')
+    assert.equal(nudged[0].sessionId, 'main-session')
+    const text = nudged[0].content.map((item) => item.text).join('\n')
+    assert.match(text, /用户刚在面板里批准了计划/)
+    assert.match(text, new RegExp(`（项目 ${slug}）`))
+    assert.match(text, /请接着派分/)
+  } finally {
+    cleanup()
+  }
+})
+
+test('面板找不到活跃会话时记「待通知」，裁决照常成功', async () => {
+  const { dir, cleanup } = temp()
+  try {
+    const slug = projectWithPlan(dir)
+    const routes = hostPanel() // 没有 sessionQuery / sessionController：找不到会话
+
+    const response = await gateOverHttp(routes, {
+      workspace: dir,
+      name: slug,
+      gate: 'approvePlan',
+    })
+
+    assert.equal(response.status, 200)
+    assert.equal(response.body.ok, true, '通知发不出去不能影响裁决本身')
+    const noticeFile = join(dir, '.scratch', slug, '.notice')
+    assert.ok(existsSync(noticeFile), '找不到会话时要记一笔待通知')
+    assert.match(readFileSync(noticeFile, 'utf8'), /用户刚在面板里批准了计划/)
+  } finally {
+    cleanup()
+  }
 })
 
 /** 面板路由的延迟注册：webServer 可能在 apply 之后才就绪。 */

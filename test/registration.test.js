@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -70,11 +70,32 @@ function fakeAgent() {
  * 装好插件并把一个会话武装起来：跑任意一次 /manager 都算武装，
  * 这里用「没有项目时的 status」（走引导，不碰项目）。
  */
-async function installArmed(workspace) {
-  const installed = install(workspace)
+async function installArmed(workspace, services = {}) {
+  const installed = install(workspace, { services })
   const agent = fakeAgent()
   await installed.commands[0].handler({ rawInput: 'status', agent })
   return { ...installed, agent }
+}
+
+/** 假会话控制器记下的 nudge，按「一次调用一段文字」拼起来，方便整段断言。 */
+function nudgedText(nudged) {
+  return nudged
+    .flatMap((request) => request.content ?? [])
+    .map((block) => block.text)
+    .join('\n')
+}
+
+/** 走到「待批准」的一个项目：裁决通知的用例都从这里起。 */
+async function startAndPlan(tools, agent) {
+  await tools
+    .find((tool) => tool.name === 'manager_start')
+    .execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
+  await tools
+    .find((tool) => tool.name === 'manager_plan')
+    .execute(
+      { parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
+      { agent },
+    )
 }
 
 test('装好之后注册了 /manager 命令与七个工具', () => {
@@ -372,6 +393,119 @@ test('/manager approve 走用户路径，批准后阶段变成执行', async () 
     // 没配整体检查时，自检要说一句「收尾少一层」。
     const doctor = await commands[0].handler({ rawInput: 'doctor', agent })
     assert.match(doctor.text, /收尾少一层/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+// ── 裁决通知：命令路径 ─────────────────────────────────────
+
+test('命令里做完用户裁决后，主对话收到一行带「请接着派分」的通知', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const nudged = []
+    const { tools, commands, agent } = await installArmed(workspace.dir, {
+      sessionController: {
+        prompt: async (request) => {
+          nudged.push(request)
+        },
+      },
+    })
+    await startAndPlan(tools, agent)
+
+    // 武装那一次也排过一条引导；这里只看裁决通知。
+    nudged.length = 0
+    const approved = await commands[0].handler({ rawInput: 'approve', agent })
+
+    assert.equal(approved.kind, 'success', approved.text)
+    assert.equal(nudged.length, 1, '一次裁决只发一次通知')
+    assert.equal(nudged[0].sessionId, agent.id, '通知排进当前会话')
+    assert.equal(nudged[0].mode, 'queue')
+    const text = nudgedText(nudged)
+    assert.match(text, /用户刚在命令里批准了计划/)
+    assert.match(text, /（项目 demo）/)
+    assert.match(text, /请接着派分/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('打回的通知带上理由原话：主对话知道要带着什么重新派', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const nudged = []
+    const { tools, commands, agent } = await installArmed(workspace.dir, {
+      sessionController: {
+        prompt: async (request) => {
+          nudged.push(request)
+        },
+      },
+    })
+    await startAndPlan(tools, agent)
+
+    nudged.length = 0
+    const rejected = await commands[0].handler({ rawInput: 'reject 第二部分太粗', agent })
+
+    assert.equal(rejected.kind, 'success', rejected.text)
+    const text = nudgedText(nudged)
+    assert.match(text, /用户刚在命令里驳回了计划/)
+    assert.match(text, /理由：「第二部分太粗」/)
+    assert.match(text, /重新提交批准/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('失败的裁决不发通知：驳回没写理由时主对话不被打扰', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const nudged = []
+    const { tools, commands, agent } = await installArmed(workspace.dir, {
+      sessionController: {
+        prompt: async (request) => {
+          nudged.push(request)
+        },
+      },
+    })
+    await startAndPlan(tools, agent)
+
+    nudged.length = 0
+    const rejected = await commands[0].handler({ rawInput: 'reject', agent })
+
+    assert.equal(rejected.kind, 'error')
+    assert.equal(nudged.length, 0, '裁决失败不该通知模型')
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('找不到会话时把裁决记成「待通知」，下一次工具调用带回并清掉', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    // 这个安装没有 sessionController：命令拿不到会话。
+    const { tools, commands, agent } = await installArmed(workspace.dir)
+    await startAndPlan(tools, agent)
+
+    const approved = await commands[0].handler({ rawInput: 'approve', agent })
+
+    // 通知发不出去不影响裁决本身。
+    assert.equal(approved.kind, 'success', approved.text)
+    const noticeFile = join(workspace.dir, '.scratch', 'demo', '.notice')
+    assert.ok(existsSync(noticeFile), '找不到会话时要记一笔待通知')
+    assert.match(readFileSync(noticeFile, 'utf8'), /用户刚在命令里批准了计划/)
+
+    // 下一次工具调用把「这期间用户做过什么、请接着做什么」带回来。
+    const block = tools.find((tool) => tool.name === 'manager_block')
+    const carried = await block.execute({}, { agent })
+    const carriedText = carried.text
+    assert.ok(carriedText.startsWith('这期间用户直接做了裁决'), carriedText)
+    assert.match(carriedText, /待通知/)
+    assert.match(carriedText, /用户刚在命令里批准了计划/)
+    assert.equal(existsSync(noticeFile), false, '带回之后要清掉')
+
+    // 只带一次：下一次调用不再重复。
+    const again = await block.execute({}, { agent })
+    assert.doesNotMatch(again.text, /待通知/)
   } finally {
     workspace.cleanup()
   }

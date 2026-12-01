@@ -16,11 +16,13 @@ import {
   doctorReport,
   doctorReportForWorkspace,
   headCommit,
+  notifyDecision,
   originChecker,
   readWorkspaceFile,
   registerFlowSkills,
   registerPanelRoutes,
   snapshotter,
+  takePendingNotices,
   workspaceProjects,
   writeProjectLog,
 } from './lib/host.js'
@@ -120,6 +122,29 @@ export function apply(ctx, config) {
     })
   }
 
+  /**
+   * 命令那条路的裁决通知：命令只管「用户做了什么」，工作区与会话在这里补上。
+   * 投递失败由 lib/host.js 静默退回「待通知」；这里再兜一层，绝不改变裁决结果。
+   */
+  async function notifyCommandDecision(agent, decision) {
+    try {
+      const workspace = await ctx.workingDirectory.ensure(agent)
+      return await notifyDecision(ctx, { workspace, agent, source: '命令', ...decision })
+    } catch {
+      return { mode: 'failed' }
+    }
+  }
+
+  /** 工具结果开头的「待通知」：裁决时没找到会话留下的那几笔，这次调用带回并清掉。 */
+  async function pendingNoticesFor(agent) {
+    try {
+      const workspace = await ctx.workingDirectory.ensure(agent)
+      return takePendingNotices(workspace)
+    } catch {
+      return []
+    }
+  }
+
   registerTools({
     ctx,
     stateFor,
@@ -129,6 +154,8 @@ export function apply(ctx, config) {
       arming,
       // 未武装时的拒绝文案要点名这个工作区已有的项目，让用户照着就能跑。
       listProjects: (agent) => workspaceProjects(ctx, agent),
+      // 面板 / 命令裁决时没找到会话，留下的「待通知」由下一次工具调用带回。
+      takePendingNotices: pendingNoticesFor,
     },
   })
   registerCommand({
@@ -139,6 +166,7 @@ export function apply(ctx, config) {
       bootstrap,
       commandName: COMMAND_NAME,
       arming,
+      notifyDecision: notifyCommandDecision,
     },
   })
 }

@@ -202,6 +202,28 @@ test('武装过的那一个会话照常能调工具：闸门只挡未武装的�
   assert.ok(result.text.length > 100, '武装之后要真的拿得到技能正文')
 })
 
+test('工具结果开头带回「待通知」，只带一次', async () => {
+  let pending = ['用户刚在面板里确认了部分 P1（项目 demo）：请继续']
+  const list = registered({
+    takePendingNotices: async () => {
+      const taken = pending
+      pending = []
+      return taken
+    },
+  })
+  const flow = list.find((item) => item.name === 'manager_flow_skill')
+
+  const first = await flow.execute({ name: 'wayfinder' }, { agent: { id: 'armed-session' } })
+  assert.ok(first.text.startsWith('这期间用户直接做了裁决'), '待通知要放在结果开头')
+  assert.match(first.text, /待通知/)
+  assert.match(first.text, /用户刚在面板里确认了部分 P1/)
+
+  // 已经被这次调用取走、并清掉了：下一次不再重复带回。
+  const second = await flow.execute({ name: 'wayfinder' }, { agent: { id: 'armed-session' } })
+  assert.doesNotMatch(second.text, /待通知/)
+  assert.ok(second.text.length > 100, '不带待通知时正文照旧')
+})
+
 test('少接会话武装就拒绝注册工具 —— 否则「没跑 /manager 也能用」会悄悄回来', () => {
   const ctx = { effect: (fn) => fn(), tools: { register: () => {} } }
 
