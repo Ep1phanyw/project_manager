@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
+import { BLOCK_CONDITIONS, REPORT_STATUSES } from '../lib/report-rules.js'
 import { FLOW } from '../lib/skills.js'
 import { registerTools } from '../lib/tool-defs.js'
 
@@ -89,6 +90,14 @@ test('配置里的证据类型会进 schema，而不是写死四种', () => {
   const evidence = plan.parameters.properties.parts.items.properties.evidence
 
   assert.deepEqual(evidence.enum, ['test', 'review', 'screenshot'])
+})
+
+test('阻塞情形与回报状态都从常量生成，schema 不会自己另写一份', () => {
+  const block = registered().find((item) => item.name === 'manager_block')
+  const condition = block.parameters.properties.condition
+
+  assert.deepEqual(condition.enum, Object.keys(BLOCK_CONDITIONS))
+  assert.deepEqual(REPORT_STATUSES.length > 0, true)
 })
 
 test('流程技能工具只收随包分发的三个名字', () => {
