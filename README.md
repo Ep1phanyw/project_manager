@@ -200,6 +200,7 @@
 - [为什么「等用户裁决什么」由状态机算](docs/adr/0005-decision-owned-by-state-machine.md)
 - [为什么在飞的出口归用户](docs/adr/0006-in-flight-escape-belongs-to-user.md)
 - [为什么写盘只有一个接缝、读状态只需要 store](docs/adr/0007-one-write-seam-read-needs-store.md)
+- [为什么验收标准的四把指纹必须一起写](docs/adr/0008-criteria-fingerprints-together.md)
 - [状态文件的每一行格式](docs/state-files.md)
 - [发布前检查](RELEASING.md) · [参与贡献](CONTRIBUTING.md) · [给 agent 的仓库约定](AGENTS.md)
 
