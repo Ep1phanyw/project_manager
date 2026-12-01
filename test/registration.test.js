@@ -398,6 +398,121 @@ test('/manager approve 走用户路径，批准后阶段变成执行', async () 
   }
 })
 
+/**
+ * 造一个「两个部分都停在待确认」的项目：逐部分确认的命令用例从这里起。
+ * 走真实的 manager_start / manager_plan / approve，再手写 parts.md（派分要平台能力）。
+ */
+async function twoPendingProject(workspace) {
+  const { tools, commands, agent } = await installArmed(workspace.dir)
+  await tools
+    .find((tool) => tool.name === 'manager_start')
+    .execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
+  await tools.find((tool) => tool.name === 'manager_plan').execute(
+    {
+      parts: [
+        { title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] },
+        { title: '乙', files: ['b.js'], evidence: 'test', covers: ['AC-1'] },
+      ],
+    },
+    { agent },
+  )
+  await commands[0].handler({ rawInput: 'approve', agent })
+
+  writeFileSync(
+    join(workspace.dir, '.scratch', 'demo', 'parts.md'),
+    [
+      '# 部分记录',
+      '',
+      '## [P1] 第 1 次 · 2026-11-23T06:00:00.000Z',
+      '',
+      '- 状态：needs-user-verification',
+      '',
+      '### 摘要',
+      '',
+      '  看眼甲',
+      '',
+      '## [P2] 第 1 次 · 2026-11-23T06:00:00.000Z',
+      '',
+      '- 状态：needs-user-verification',
+      '',
+      '### 摘要',
+      '',
+      '  看眼乙',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+
+  return { commands, agent }
+}
+
+test('/manager confirm P1 只确认 P1；不存在的编号明确拒绝；只剩一个时旧写法照旧', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const { commands, agent } = await twoPendingProject(workspace)
+
+    // 多个待确认时，状态文本逐条列出，不再只报一句「记录坏了」。
+    const before = await commands[0].handler({ rawInput: 'status', agent })
+    assert.match(before.text, /P1「甲」/)
+    assert.match(before.text, /P2「乙」/)
+    assert.match(before.text, /编号/)
+
+    // 不带编号：列出编号并要求指名，不替用户挑一个。
+    const unnamed = await commands[0].handler({ rawInput: 'confirm', agent })
+    assert.equal(unnamed.kind, 'error')
+    assert.match(unnamed.text, /P1、P2/)
+    assert.match(unnamed.text, /编号/)
+
+    const missing = await commands[0].handler({ rawInput: 'confirm P9', agent })
+    assert.equal(missing.kind, 'error')
+    assert.match(missing.text, /计划里没有部分「P9」/)
+
+    const confirmed = await commands[0].handler({ rawInput: 'confirm P1', agent })
+    assert.equal(confirmed.kind, 'success', confirmed.text)
+    assert.match(confirmed.text, /部分 P1 已确认/)
+
+    // 只动了 P1：P2 还在等，P1 已确认。
+    const after = await commands[0].handler({ rawInput: 'status', agent })
+    assert.match(after.text, /P1  甲[^\n]*用户已确认/)
+    assert.match(after.text, /P2  乙[^\n]*待确认/)
+
+    // 只剩一个待确认时，不带编号的旧写法照旧管用。
+    const single = await commands[0].handler({ rawInput: 'confirm', agent })
+    assert.equal(single.kind, 'success', single.text)
+    assert.match(single.text, /部分 P2 已确认/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('/manager decline P2 按钮太小 只打回 P2，理由原话进记录', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const { commands, agent } = await twoPendingProject(workspace)
+
+    // 不带编号且多个待确认：同样要求指名。
+    const unnamed = await commands[0].handler({ rawInput: 'decline 不行', agent })
+    assert.equal(unnamed.kind, 'error')
+    assert.match(unnamed.text, /P1、P2/)
+
+    const declined = await commands[0].handler({ rawInput: 'decline P2 按钮太小', agent })
+    assert.equal(declined.kind, 'success', declined.text)
+    assert.match(declined.text, /部分 P2 已打回/)
+
+    const status = await commands[0].handler({ rawInput: 'status', agent })
+    assert.match(status.text, /P1  甲[^\n]*待确认/)
+    assert.match(status.text, /P2  乙[^\n]*用户打回/)
+
+    // 理由原话落盘：重派时子对话看到的就是这句。
+    assert.match(
+      readFileSync(join(workspace.dir, '.scratch', 'demo', 'parts.md'), 'utf8'),
+      /按钮太小/,
+    )
+  } finally {
+    workspace.cleanup()
+  }
+})
+
 // ── 裁决通知：命令路径 ─────────────────────────────────────
 
 test('命令里做完用户裁决后，主对话收到一行带「请接着派分」的通知', async () => {

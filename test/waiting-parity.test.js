@@ -37,20 +37,32 @@ test('待确认：裁决说说要确认，派分也拒绝并说「等你确认�
   assert.match(next.problem, /等你确认/)
 })
 
-test('多个部分同时在等确认：裁决与状态机说的是同一句「记录坏了」', () => {
+test('多个部分同时在等确认：裁决逐条列候选，状态机要求指名 —— 两边说的是同一件事', () => {
   const { state, store } = twoParts()
-  // 手写台账：两个部分都停在「待确认」—— 这是坏状态，不是两张卡。
+  // 两个部分都停在「待确认」：正常情形，必须一次处理一个。
   writeRecords(store, [
     { partId: 'P1', status: 'needs-user-verification', summary: '甲好了' },
     { partId: 'P2', status: 'needs-user-verification', summary: '乙好了' },
   ])
 
   const { project } = state.status()
-  assert.equal(project.decision.kind, null)
-  assert.match(project.decision.problem, /这不正常/)
+  assert.equal(project.decision.kind, 'confirm-part')
+  assert.deepEqual(
+    project.decision.candidates.map((item) => item.partId),
+    ['P1', 'P2'],
+  )
 
   const decide = state.confirmPart({ by: 'user' })
   assert.equal(decide.ok, false)
-  // 同一句原话：展示面与状态机不许各自造一种说法。
-  assert.equal(decide.problem, project.decision.problem)
+  // 不带编号不再当成「记录坏了」：逐条列出编号、要求指名。
+  assert.match(decide.problem, /多个部分同时等你确认/)
+  assert.match(decide.problem, /P1、P2/)
+  assert.doesNotMatch(decide.problem, /这不正常|parts\.md/)
+
+  // 带编号立刻能往下走 —— 两个面不是各说各的。
+  assert.equal(state.confirmPart({ by: 'user', part: 'P2' }).ok, true)
+  const after = state.status().project
+  assert.equal(after.decision.kind, 'confirm-part')
+  assert.equal(after.decision.partId, 'P1')
 })
+
