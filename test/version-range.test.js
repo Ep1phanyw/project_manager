@@ -9,10 +9,10 @@ const RANGE = '>=0.2.3-alpha.2 <0.4.0'
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
-test('发布版本是 0.6.0，且它不改 DSH 的期望范围', () => {
+test('发布版本是 0.7.0，且它不改 DSH 的期望范围', () => {
   // 插件自己的版本（发布用）与 engines.dsh（宿主版本范围）是两件事：
-  // 这次升版只升前者，别把 0.6.0 误写进 DSH 的范围里。
-  assert.equal(manifest.version, '0.6.0', 'package.json 的版本必须是 0.6.0')
+  // 这次升版只升前者，别把 0.7.0 误写进 DSH 的范围里。
+  assert.equal(manifest.version, '0.7.0', 'package.json 的版本必须是 0.7.0')
   assert.equal(manifest.engines.dsh, RANGE, 'engines.dsh 仍是那条 DSH 范围')
   assert.equal(detectExpectedRange(), RANGE, 'doctor 读到的就是这条范围')
 })
