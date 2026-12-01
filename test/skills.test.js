@@ -7,8 +7,11 @@ import { join } from 'node:path'
 import {
   FLOW,
   bundledRoot,
+  byLastModified,
+  continueBrief,
   flowBrief,
   flowSkillRegistrations,
+  mapPicker,
   missingSkills,
   readSkill,
   skillRegistrations,
@@ -251,6 +254,69 @@ test('缺技能时指令里如实点名', () => {
   } finally {
     cleanup()
   }
+})
+
+test('只有一张地图时换成「接着解」短引导：地图路径 + Work through the map，不打三步', () => {
+  const brief = continueBrief({ name: 'flow-skills', path: '.scratch/flow-skills/map.md' })
+
+  // 三句话：地图在哪、用哪种模式接着解、解完交给谁。
+  assert.match(brief, /\.scratch\/flow-skills\/map\.md/)
+  assert.match(brief, /\.scratch\/flow-skills\/decisions\//)
+  assert.match(brief, /Work through the map/)
+  assert.match(brief, /manager_flow_skill/)
+  assert.match(brief, /project-manager-wayfinder/)
+  assert.match(brief, /to-spec/)
+  assert.match(brief, /to-tickets/)
+
+  // 不打三步流程（不跟 flowBrief 抢），也不报还剩几张 —— 进度由 wayfinder 自己判断。
+  assert.doesNotMatch(brief, /1\. 用 manager_flow_skill/)
+  assert.doesNotMatch(brief, /还剩|剩余|还有 \d+ 张/)
+  // 也不把自己说成「先读懂现状」：那是没有地图、要重新访谈时才需要的。
+  assert.doesNotMatch(brief, /先读懂它现在是什么|不是空的/)
+  assert.ok(brief.split('\n').length < 10, '短引导应该短')
+})
+
+test('多张地图按最后改动时间倒序列出：项目名、路径、时间都在，并提示用 /manager <项目名> 指定', () => {
+  const brief = mapPicker([
+    { name: 'older', path: '.scratch/older/map.md', modifiedAt: '2026-11-20T03:00:00.000Z' },
+    { name: 'newest', path: '.scratch/newest/map.md', modifiedAt: '2026-12-01T02:00:00.000Z' },
+    { name: 'middle', path: '.scratch/middle/map.md', modifiedAt: '2026-11-25T09:30:00.000Z' },
+  ])
+
+  const newest = brief.indexOf('newest')
+  const middle = brief.indexOf('middle')
+  const older = brief.indexOf('older')
+  assert.ok(newest > 0, '最近的排在前面')
+  assert.ok(middle > newest, '第二新的排在第二行')
+  assert.ok(older > middle, '最旧的排在最后')
+
+  // 每行三样东西：项目名（目录名）、地图路径、最后改动时间。
+  assert.match(brief, /newest —— \.scratch\/newest\/map\.md（最后改动 2026-12-01T02:00:00\.000Z）/)
+  assert.match(brief, /3 张/)
+  assert.match(brief, /\/manager <项目名>/)
+
+  // 插件不替用户挑：没有推荐、没有「先解这张」。
+  assert.doesNotMatch(brief, /推荐|先解这张/)
+  // 也不读工单、不报进度。
+  assert.doesNotMatch(brief, /decisions\/NN|Status: open|还剩|剩余/)
+})
+
+test('同一时间改动的两张地图按名字排，排序稳定且不改原数组', () => {
+  const maps = [
+    { name: 'b', modifiedAt: '2026-12-01T00:00:00.000Z' },
+    { name: 'a', modifiedAt: '2026-12-01T00:00:00.000Z' },
+  ]
+  const sorted = [...maps].sort(byLastModified)
+
+  assert.deepEqual(
+    sorted.map((map) => map.name),
+    ['a', 'b'],
+  )
+  assert.deepEqual(
+    maps.map((map) => map.name),
+    ['b', 'a'],
+    '排序不该改传进来的数组',
+  )
 })
 
 test('本地有就用本地的，本地没有就用包里的', () => {

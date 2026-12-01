@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -11,7 +11,7 @@ import { checked } from './fixtures.js'
  * 接线检查：装一次插件，确认命令与工具真的登记、卸载时真的移除。
  * 行为本身在 project-state 那一层测，这里不重复断言业务内容。
  */
-function install(workspace) {
+function install(workspace, { services = {} } = {}) {
   const tools = []
   const commands = []
   const disposers = []
@@ -28,6 +28,7 @@ function install(workspace) {
     commands: { register: register(commands) },
     tools: { register: register(tools) },
     workingDirectory: { ensure: async () => workspace },
+    get: (name) => services[name],
     effect(callback, label) {
       const dispose = callback()
       disposers.push({ label, dispose })
@@ -43,6 +44,19 @@ function install(workspace) {
 function emptyWorkspace() {
   const dir = mkdtempSync(join(tmpdir(), 'project_manager-'))
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+}
+
+/**
+ * 在工作区里造一张「已经画了一半的地图」：`.scratch/<名字>/map.md`。
+ * 可以指定最后改动时间（多张地图按它排序），也可以顺带造一张决定工单。
+ */
+function writeMap(dir, name, { modifiedAt } = {}) {
+  const projectDir = join(dir, '.scratch', name)
+  mkdirSync(projectDir, { recursive: true })
+  const map = join(projectDir, 'map.md')
+  writeFileSync(map, `# ${name} 地图\n`, 'utf8')
+  if (modifiedAt) utimesSync(map, new Date(modifiedAt), new Date(modifiedAt))
+  return map
 }
 
 /** 假会话：武装按会话 id 记，所以每个用例都显式带一个，别跨用例混用。 */
@@ -96,6 +110,140 @@ test('/manager 在还没有项目时给出建项目的流程，而不是一句�
       // 跑过任意一次 /manager，本会话就算武装了 —— 输出里要说出来。
       assert.match(result.text, /本会话已武装/)
     }
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('零张地图时三步流程照旧，棕地调查（先读懂现状）也还在', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    // 有源码/文档但没有地图：还是「从零开始立项」那条路。
+    writeFileSync(join(workspace.dir, 'README.md'), '# 已有仓库\n', 'utf8')
+    const { commands } = install(workspace.dir)
+    const result = await commands[0].handler({ rawInput: 'status', agent: fakeAgent() })
+
+    assert.equal(result.kind, 'success', result.text)
+    assert.match(result.text, /1\. 用 manager_flow_skill 取 wayfinder/)
+    assert.match(result.text, /读懂它现在是什么/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('/manager 认得出画了一半的地图：一张地图时换成「接着解」短引导', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    writeMap(workspace.dir, 'flow-skills')
+    // 决定工单故意写得「像有进度」：插件不该读它，也不该报还剩几张。
+    const decisions = join(workspace.dir, '.scratch', 'flow-skills', 'decisions')
+    mkdirSync(decisions, { recursive: true })
+    writeFileSync(
+      join(decisions, '01-open-ticket.md'),
+      '# 01 还开着的决定\n\nType: grilling\nStatus: open\nBlocked by: 无\n',
+      'utf8',
+    )
+
+    const nudged = []
+    const { commands } = install(workspace.dir, {
+      services: {
+        sessionController: {
+          prompt: async (request) => {
+            nudged.push(request)
+          },
+        },
+      },
+    })
+    const result = await commands[0].handler({ rawInput: '', agent: fakeAgent() })
+
+    assert.equal(result.kind, 'success', result.text)
+    // 短引导：地图路径 + 用 wayfinder 的 Work through the map 接着解 + 解完进 to-spec。
+    assert.match(result.text, /\.scratch\/flow-skills\/map\.md/)
+    assert.match(result.text, /Work through the map/)
+    assert.match(result.text, /to-spec/)
+    // 不再打三步流程，也不再打棕地调查。
+    assert.doesNotMatch(result.text, /1\. 用 manager_flow_skill 取 wayfinder/)
+    assert.doesNotMatch(result.text, /读懂它现在是什么/)
+    // 不读工单、不报进度。
+    assert.doesNotMatch(result.text, /01-open-ticket|Status: open|还剩|剩余/)
+
+    // nudge 保留：短引导真的排进了会话。
+    assert.equal(nudged.length, 1, '接着解时也要把引导排进本会话')
+    const text = nudged[0].content.map((item) => item.text).join('\n')
+    assert.match(text, /\.scratch\/flow-skills\/map\.md/)
+    assert.match(text, /Work through the map/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('/manager 遇到多张地图：按最后改动时间倒序列出来，让用户用 /manager <项目名> 指定', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    writeMap(workspace.dir, 'older', { modifiedAt: '2026-11-20T03:00:00.000Z' })
+    writeMap(workspace.dir, 'newest', { modifiedAt: '2026-12-01T02:00:00.000Z' })
+
+    const { commands } = install(workspace.dir)
+    const result = await commands[0].handler({ rawInput: 'status', agent: fakeAgent() })
+
+    assert.equal(result.kind, 'success', result.text)
+    assert.match(result.text, /2 张/)
+    assert.match(result.text, /\/manager <项目名>/)
+    assert.match(result.text, /\.scratch\/newest\/map\.md/)
+    assert.match(result.text, /\.scratch\/older\/map\.md/)
+    assert.match(result.text, /2026-12-01T02:00:00\.000Z/)
+
+    const newest = result.text.indexOf('newest')
+    const older = result.text.indexOf('older')
+    assert.ok(newest > 0 && older > newest, '最近改动过的排在前面')
+    // 不替用户挑：不出现推荐。
+    assert.doesNotMatch(result.text, /推荐/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('/manager <项目名> 只找到地图、没有项目时，按那张地图接着解；名字对不上仍是原来的报错', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    writeMap(workspace.dir, 'older', { modifiedAt: '2026-11-20T03:00:00.000Z' })
+    writeMap(workspace.dir, 'newest', { modifiedAt: '2026-12-01T02:00:00.000Z' })
+
+    const { commands } = install(workspace.dir)
+    const agent = fakeAgent()
+
+    // 指定较旧的那张：进「接着解」，且不提另一张（明确选择优先于「最近改动」）。
+    const picked = await commands[0].handler({ rawInput: 'older', agent })
+    assert.equal(picked.kind, 'success', picked.text)
+    assert.match(picked.text, /\.scratch\/older\/map\.md/)
+    assert.match(picked.text, /Work through the map/)
+    assert.doesNotMatch(picked.text, /\.scratch\/newest\/map\.md/)
+
+    // 工作区里一张图都没对上：交回原话，不凭空引导。
+    const missing = await commands[0].handler({ rawInput: 'nope', agent })
+    assert.equal(missing.kind, 'error', missing.text)
+    assert.match(missing.text, /找不到项目/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('已经有项目时 /manager 照旧显示项目状态，不提地图', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const { tools, commands, agent } = await installArmed(workspace.dir)
+    await tools
+      .find((tool) => tool.name === 'manager_start')
+      .execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
+
+    // 同一工作区里还躺着一张地图：项目一旦立起来，地图就不再提。
+    writeMap(workspace.dir, 'demo')
+
+    const result = await commands[0].handler({ rawInput: '', agent })
+    assert.equal(result.kind, 'success', result.text)
+    assert.match(result.text, /demo/)
+    assert.match(result.text, /规划/)
+    assert.doesNotMatch(result.text, /接着解|Work through the map|map\.md/)
   } finally {
     workspace.cleanup()
   }
