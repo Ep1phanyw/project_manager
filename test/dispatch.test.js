@@ -2,15 +2,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { formatStatus } from '../lib/format.js'
+import { REPORT_SCHEMA } from '../lib/host.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
+import { REVIEW } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
-function approvedProject(runChild) {
+function approvedProject(runChild, { failing = false } = {}) {
   const store = memoryStore()
-  const state = createProjectState({ runCommand: () => ({ code: 0, output: 'ok' }),
+  const state = createProjectState({ runCommand: () => ({ code: failing ? 1 : 0, output: failing ? '断言失败' : 'ok' }),
     store,
     now: () => Date.parse(AT),
     runChild,
@@ -32,6 +34,7 @@ const GOOD_REPORT = {
   status: 'done',
   summary: '登录页做完了',
   evidence: ['test：node --test 全绿（12 条）'],
+  review: REVIEW,
 }
 
 test('合规的回报会被记进这个部分', async () => {
@@ -321,4 +324,162 @@ test('状态文本里能看到每个部分最近一次的结果', async () => {
   assert.match(text, /P1/)
   assert.match(text, /做完了|完成/)
   assert.match(text, /P2/)
+})
+
+// ── 子对话的三段审查（架构 / 标准 / 规格）──────────────────
+
+test('回报契约里写明三段审查：三轴都在，但不是每种状态都必填', () => {
+  const review = REPORT_SCHEMA.properties.review
+
+  assert.equal(review.type, 'object')
+  assert.deepEqual(Object.keys(review.properties), ['architecture', 'standards', 'spec'])
+  assert.deepEqual(review.required, ['architecture', 'standards', 'spec'])
+
+  // 只有报完成才必填：待确认 / 阻塞的回报可以不带 —— 这条规则由 checkReport 执行。
+  assert.ok(!REPORT_SCHEMA.required.includes('review'))
+})
+
+test('报完成却没交三段审查：判回报不合规、可重试', async () => {
+  const { state } = approvedProject(async () => ({
+    ok: true,
+    report: { status: 'done', summary: '做完了', evidence: ['test：全绿'] },
+  }))
+
+  const result = await state.dispatchNext()
+
+  assert.equal(result.ok, false)
+  assert.equal(result.retryable, true)
+  assert.match(result.problem, /审查/)
+  assert.equal(state.status().project.partStatus.P1, 'invalid')
+})
+
+test('三段齐全，但有一条没写文件位置：同样不合规', async () => {
+  const { state } = approvedProject(async () => ({
+    ok: true,
+    report: {
+      ...GOOD_REPORT,
+      review: { ...REVIEW, spec: ['缺了 AC-1 那一条'] },
+    },
+  }))
+
+  const result = await state.dispatchNext()
+
+  assert.equal(result.ok, false)
+  assert.match(result.problem, /文件位置/)
+  assert.equal(state.status().project.partStatus.P1, 'invalid')
+})
+
+test('缺一轴也算不合规：三段一个都不能少', async () => {
+  const { state } = approvedProject(async () => ({
+    ok: true,
+    report: {
+      ...GOOD_REPORT,
+      review: { architecture: REVIEW.architecture, standards: REVIEW.standards },
+    },
+  }))
+
+  const result = await state.dispatchNext()
+
+  assert.equal(result.ok, false)
+  assert.match(result.problem, /规格/)
+  assert.equal(state.status().project.partStatus.P1, 'invalid')
+})
+
+test('三段齐全且都带位置：收下，并落进 parts.md 的「### 审查」', async () => {
+  const { store, state } = approvedProject(async () => ({ ok: true, report: GOOD_REPORT }))
+
+  const result = await state.dispatchNext()
+
+  assert.equal(result.ok, true, result.problem)
+
+  // 落盘格式：按轴前缀、缩进写，子对话的文本伪造不出结构行。
+  const raw = store.read('demo').parts
+  assert.match(raw, /### 审查/)
+  assert.match(raw, /  - 架构：/)
+  assert.match(raw, /  - 标准：/)
+  assert.match(raw, /  - 规格：/)
+
+  // 读回来也还在：状态与展示面取的就是这一份。
+  const latest = state.status().project.records.at(-1)
+  assert.deepEqual(latest.review, REVIEW)
+})
+
+test('状态文本显示最近一条记录的三段审查', async () => {
+  const { state } = approvedProject(async () => ({ ok: true, report: GOOD_REPORT }))
+  await state.dispatchNext()
+
+  const text = formatStatus(state.status().project)
+
+  assert.match(text, /审查（最近一次/)
+  assert.match(text, /架构：/)
+  assert.match(text, /标准：/)
+  assert.match(text, /规格：/)
+})
+
+test('派分提示词带四段：架构扫描、两轴自审、坏味道清单与固定点', async () => {
+  let seen = null
+  const { state } = approvedProject(async (task) => {
+    seen = task
+    return { ok: true, report: GOOD_REPORT }
+  })
+
+  await state.dispatchNext()
+
+  assert.match(seen.prompt, /开工前先做架构扫描/)
+  assert.match(seen.prompt, /deletion test/)
+  assert.match(seen.prompt, /文件集之外的加深机会只写进回报的「架构」轴/)
+  assert.match(seen.prompt, /收工前做两轴自审/)
+  assert.match(seen.prompt, /坏味道清单（12 条/)
+  assert.match(seen.prompt, /规格轴：对照部分标题/)
+  assert.match(seen.prompt, /固定点（对照自己改动用）/)
+  assert.match(seen.prompt, /git diff/)
+})
+
+test('固定点写的是派分前的 HEAD 与已脏文件；拿不到就如实说', async () => {
+  const prompts = []
+  const build = (extra = {}) => {
+    const store = memoryStore()
+    const state = createProjectState({
+      store,
+      now: () => Date.parse(AT),
+      runCommand: () => ({ code: 0, output: 'ok' }),
+      runChild: async (task) => {
+        prompts.push(task.prompt)
+        return { ok: true, report: GOOD_REPORT }
+      },
+      ...extra,
+    })
+    state.startProject({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) })
+    state.submitPlan({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] })
+    state.approvePlan({ by: 'user' })
+    return state
+  }
+
+  await build({ headCommit: () => 'abcdef1234567890', dirtyPaths: () => ['b.test.js'] }).dispatchNext()
+  assert.match(prompts[0], /abcdef1234567890/)
+  assert.match(prompts[0], /派分前已经脏了的文件：b\.test\.js/)
+
+  await build().dispatchNext()
+  assert.match(prompts[1], /（拿不到：不是 git 仓库，或 git 跑不起来）/)
+  assert.match(prompts[1], /派分前已经脏了的文件：（无）/)
+})
+
+test('重试轮把上一轮的审查带进提示词', async () => {
+  const prompts = []
+  const { state } = approvedProject(
+    async (task) => {
+      prompts.push(task.prompt)
+      return { ok: true, report: GOOD_REPORT }
+    },
+    { failing: true },
+  )
+
+  await state.dispatchNext()
+  state.verifyPart({ part: 'P1' })
+  await state.dispatchNext()
+
+  assert.doesNotMatch(prompts[0], /上一轮你交的审查/)
+  assert.match(prompts[1], /上一轮这里没过/)
+  assert.match(prompts[1], /上一轮你交的审查（这一轮别把发现丢了）/)
+  assert.match(prompts[1], /架构：/)
 })

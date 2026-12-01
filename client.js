@@ -99,6 +99,10 @@ window.__ModuleLoader__.load({
       .pp-evidence{margin:6px 0 0;padding-left:10px;font-size:12px;line-height:1.6;white-space:pre-wrap;
         color:var(--dsw-alias-label-secondary,inherit);
         border-left:2px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 70%,transparent)}
+      .pp-review-box{margin-top:8px}
+      .pp-review{margin:4px 0 0;padding-left:10px;font-size:12px;line-height:1.6;white-space:pre-wrap;
+        color:var(--dsw-alias-label-secondary,inherit);
+        border-left:2px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
       .pp-actions{display:flex;align-items:center;gap:8px;margin-top:10px}
       .pp-reason{width:100%;box-sizing:border-box;margin-top:8px;padding:8px 10px;border-radius:8px;
         font:inherit;font-size:12px;resize:vertical;min-height:56px;
@@ -398,6 +402,41 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** 子对话三段审查的轴：与 lib/records.js 的 REVIEW_AXES 同一份顺序。 */
+    const REVIEW_AXES = [
+      { key: 'architecture', label: '架构' },
+      { key: 'standards', label: '标准' },
+      { key: 'spec', label: '规格' },
+    ]
+
+    /**
+     * 最近一条记录的三段审查。只记录、不参与验收，所以有内容才画；
+     * 三轴全空（老记录）时什么都不显示，不留一个空盒子。
+     */
+    function reviewLines(review) {
+      if (!review) return null
+      const rows = []
+      REVIEW_AXES.forEach(function (axis) {
+        const items = review[axis.key] || []
+        items.forEach(function (text, index) {
+          rows.push(
+            h(
+              'p',
+              { key: axis.key + '-' + index, className: 'pp-review' },
+              axis.label + '：' + text,
+            ),
+          )
+        })
+      })
+      if (rows.length === 0) return null
+      return h(
+        'div',
+        { className: 'pp-review-box' },
+        h('div', { className: 'pp-meta' }, '审查（最近一次，只记录、不参与验收）'),
+        rows,
+      )
+    }
+
     function renderCriteria(criteria, retiredCriteria) {
       if (criteria.length === 0) return h('p', { className: 'pp-quiet' }, '还没有验收标准。')
       return h(
@@ -461,6 +500,7 @@ window.__ModuleLoader__.load({
                     '越界改动：' + part.stray.join('、') + (part.strayUnreliable ? '（并行期间不可靠，仅供参考）' : ''),
                   )
                 : null,
+            reviewLines(part.review),
           )
         }),
       )

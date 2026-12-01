@@ -10,9 +10,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { changedSinceHead, strayChanges } from '../lib/git.js'
+import { headCommit } from '../lib/host.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
+import { REVIEW } from './world.js'
 
 function gitRepo() {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-git-'))
@@ -124,7 +126,7 @@ test('派分时把越界改动记进记录', async () => {
     store,
     runChild: async () => ({
       ok: true,
-      report: { status: 'done', summary: '做完了', evidence: ['test：绿'] },
+      report: { status: 'done', summary: '做完了', evidence: ['test：绿'], review: REVIEW },
     }),
     strayCheck: () => ['b.test.js（改动）'],
   })
@@ -148,7 +150,7 @@ test('状态机在派分前拍基线，并把它交给越界检查', async () =>
     store: memoryStore(),
     runChild: async () => ({
       ok: true,
-      report: { status: 'done', summary: '做完了', evidence: ['test：绿'] },
+      report: { status: 'done', summary: '做完了', evidence: ['test：绿'], review: REVIEW },
     }),
     dirtyPaths: () => ['b.test.js'],
     strayCheck: (part, { baseline } = {}) => {
@@ -174,7 +176,7 @@ test('越界检查自己抛错时不影响派分', async () => {
     store,
     runChild: async () => ({
       ok: true,
-      report: { status: 'done', summary: '做完了', evidence: ['test：绿'] },
+      report: { status: 'done', summary: '做完了', evidence: ['test：绿'], review: REVIEW },
     }),
     strayCheck: () => {
       throw new Error('git 炸了')
@@ -189,4 +191,66 @@ test('越界检查自己抛错时不影响派分', async () => {
 
   assert.equal(result.ok, true)
   assert.deepEqual(result.stray, [])
+})
+
+// ── 审查的固定点：派分前的 HEAD ─────────────────────────────
+
+test('派分前拍 HEAD：git 仓库里拿到 SHA，未提交改动不改变它', () => {
+  const { dir, cleanup } = gitRepo()
+  try {
+    const head = headCommit(dir)
+
+    assert.match(head, /^[0-9a-f]{40}$/i)
+    writeFileSync(join(dir, 'a.js'), 'const a = 2\n')
+    assert.equal(headCommit(dir), head, '固定点是 HEAD，不是工作区的内容')
+  } finally {
+    cleanup()
+  }
+})
+
+test('不是 git 仓库、或还没有提交时，HEAD 拿不到就返回 null', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-nogit-head-'))
+  try {
+    assert.equal(headCommit(dir), null, '不是仓库')
+
+    execFileSync('git', ['-C', dir, 'init'], { stdio: 'ignore' })
+    assert.equal(headCommit(dir), null, '空仓库还没有 HEAD')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('派分时把真实的 HEAD 与已脏文件带进提示词', async () => {
+  const { dir, cleanup } = gitRepo()
+  try {
+    // 用户自己先改了一个文件：它是派分前就脏的，要作为基线写进提示词。
+    writeFileSync(join(dir, 'b.test.js'), 'test("b", () => {})\n// 用户自己改的\n')
+
+    let prompt = ''
+    const state = createProjectState({
+      store: memoryStore(),
+      runCommand: () => ({ code: 0, output: 'ok' }),
+      runChild: async (task) => {
+        prompt = task.prompt
+        return {
+          ok: true,
+          report: { status: 'done', summary: '做完了', evidence: ['test：绿'], review: REVIEW },
+        }
+      },
+      headCommit: () => headCommit(dir),
+      dirtyPaths: () => changedSinceHead(dir)?.map((change) => change.path) ?? null,
+    })
+
+    state.startProject({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) })
+    state.submitPlan({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] })
+    state.approvePlan({ by: 'user' })
+
+    const result = await state.dispatchNext()
+
+    assert.equal(result.ok, true, result.problem)
+    assert.match(prompt, new RegExp(headCommit(dir)))
+    assert.match(prompt, /派分前已经脏了的文件：b\.test\.js/)
+  } finally {
+    cleanup()
+  }
 })

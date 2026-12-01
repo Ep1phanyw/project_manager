@@ -4,13 +4,18 @@ import assert from 'node:assert/strict'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked, judged } from './fixtures.js'
-import { approved } from './world.js'
+import { REVIEW, approved } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
 const DONE_REPORT = {
   ok: true,
-  report: { status: 'done', summary: '登录页做完了', evidence: ['test：node --test 全绿（12 条）'] },
+  report: {
+    status: 'done',
+    summary: '登录页做完了',
+    evidence: ['test：node --test 全绿（12 条）'],
+    review: REVIEW,
+  },
 }
 
 function scenario(responses = [DONE_REPORT], { failing = false } = {}) {
@@ -223,4 +228,57 @@ test('计划里没有这个部分时验收被拒', async () => {
 
   assert.equal(result.ok, false)
   assert.match(result.problem, /P9/)
+})
+
+// ── 审查不是证据：不参与验收判定 ────────────────────────────
+
+test('审查里写了问题，检查全过照样验收通过 —— 审查只记录、不当闸门', async () => {
+  const critical = {
+    ok: true,
+    report: {
+      status: 'done',
+      summary: '做完了',
+      evidence: ['test：node --test 全绿（12 条）'],
+      review: {
+        architecture: ['src/login.js 与 src/session.js 可以合成一个深模块（src/login.js）'],
+        standards: ['src/login.js:12 命中了「重复的 switch/if 级联」（src/login.js）'],
+        spec: ['AC-1 对应的行为补上了（src/login.js）'],
+      },
+    },
+  }
+  const { state } = scenario([critical])
+  await state.dispatchNext()
+
+  const result = state.verifyPart({ part: 'P1' })
+
+  assert.equal(result.ok, true)
+  assert.equal(result.verdict, 'accepted')
+})
+
+test('老记录没有审查小节也能验收：它只是可选小节', () => {
+  const { store, state } = scenario()
+
+  store.write('demo', {
+    parts: [
+      '# 部分记录',
+      '',
+      `## [P1] 第 1 次 · ${AT}`,
+      '',
+      '- 状态：done',
+      '',
+      '### 摘要',
+      '',
+      '  做完了',
+      '',
+      '### 证据',
+      '',
+      '  - test：node --test 全绿（12 条）',
+      '',
+    ].join('\n'),
+  })
+
+  const result = state.verifyPart({ part: 'P1' })
+
+  assert.equal(result.ok, true, result.problem)
+  assert.equal(result.verdict, 'accepted')
 })

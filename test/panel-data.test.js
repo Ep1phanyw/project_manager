@@ -5,6 +5,7 @@ import { projectDetail } from '../lib/panel-data.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked, judged } from './fixtures.js'
+import { REVIEW } from './world.js'
 
 function approvedProject(report = null) {
   const store = memoryStore()
@@ -164,4 +165,35 @@ test('待批准检查的标准会被标出来，而不是当成已批准', () =>
       ['AC-2', true],
     ],
   )
+})
+
+// ── 审查：最近一条记录的三段 ────────────────────────────────
+
+test('部分详情带上最近一条记录的三段审查', async () => {
+  const { state } = approvedProject({
+    status: 'done',
+    summary: '做完了',
+    evidence: ['test：全绿'],
+    review: REVIEW,
+  })
+
+  await state.dispatchNext({})
+  const { project } = state.status()
+
+  const detail = projectDetail(project)
+
+  assert.deepEqual(detail.parts[0].review, REVIEW)
+})
+
+test('没有审查（老记录）时给三轴空数组，而不是 undefined', () => {
+  const { project } = approvedProject()
+
+  const detail = projectDetail({
+    ...project,
+    records: [
+      { partId: 'P1', status: 'done', summary: '做完了', evidence: ['test：全绿'] },
+    ],
+  })
+
+  assert.deepEqual(detail.parts[0].review, { architecture: [], standards: [], spec: [] })
 })
