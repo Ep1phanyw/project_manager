@@ -167,12 +167,6 @@ window.__ModuleLoader__.load({
       return snapshot
     }
 
-    /** 宿主没给 useWorkspaces 时的兜底：把它当「没有工作区」。 */
-    function useEmptyWorkspaces(selector) {
-      return selector({ items: [] })
-    }
-
-
     /** 一个工作区的项目列表里，有没有行在等用户（宿主已经在行上算了 waiting）。 */
     function hasWaiting(payload) {
       const items = (payload && payload.projects) || []
@@ -235,13 +229,16 @@ window.__ModuleLoader__.load({
      * 宿主没这条路由时，退回按已知工作区逐个读项目列表。
      * 读失败时保留上一次的判断 —— 一次网络抖动不该把提示点闪掉。
      */
-    function startWaitingWatch(paths) {
+    function startWaitingWatch(getPaths) {
       let stopped = false
       let running = false
       let lastReport = ''
-      beacon('watch-start', { paths: String(paths.length) })
+      beacon('watch-start', { paths: String(getPaths().length) })
       /** 退路：没有 /awaiting（老宿主）时，按已知工作区逐个读。 */
       function scanPerWorkspace() {
+        // 每轮都重读一次：面板打开后会把新工作区记进 localStorage，
+        // 这里要是抱着 apply 那一刻的清单，新工作区永远扫不到。
+        const paths = getPaths()
         const next = Object.assign({}, waitingStore.byPath)
         const step = function (index) {
           if (stopped) {
@@ -276,13 +273,17 @@ window.__ModuleLoader__.load({
         running = true
         requestJson(API + '/awaiting', { headers: { accept: 'application/json' } })
           .then(function (payload) {
-            running = false
-            if (stopped) return
+            if (stopped) {
+              running = false
+              return
+            }
             const byPath = awaitingByPath(payload)
             // 宿主答不了，或者它说一个工作区都没有（可能是刚启动）：
             // 只要我们自己知道路径就亲自去看一眼。
-            if (byPath === null || (Object.keys(byPath).length === 0 && paths.length > 0)) {
+            if (byPath === null || (Object.keys(byPath).length === 0 && getPaths().length > 0)) {
               beacon('scan', { result: byPath === null ? 'unsupported' : 'empty' })
+              // 退路跑完自己会置 running=false —— 别在这里先放开，
+              // 否则 5 秒的定时器能跟它重叠。
               scanPerWorkspace()
               return
             }
@@ -296,11 +297,15 @@ window.__ModuleLoader__.load({
               beacon('scan', { result: 'ok', waiting: String(waiting.length), total: String(Object.keys(byPath).length) })
             }
             publishWaiting(byPath)
+            running = false
           })
           .catch(function (error) {
-            running = false
             beacon('scan-failed', { message: messageOf(error).slice(0, 80) })
-            if (!stopped) scanPerWorkspace()
+            if (stopped) {
+              running = false
+              return
+            }
+            scanPerWorkspace()
           })
       }
 
@@ -462,22 +467,27 @@ window.__ModuleLoader__.load({
     }
 
     function renderApprovals(approvals) {
-      if (approvals.length === 0) return null
+      // 空也要留着：区块整个消失，会让人以为「没有审批」和「面板没读」是一回事。
+      const body =
+        approvals.length === 0
+          ? h('p', { className: 'pp-quiet' }, '还没有审批记录。')
+          : h(
+              'div',
+              { style: { marginTop: 8 } },
+              approvals.map(function (record, index) {
+                return h(
+                  'div',
+                  { key: index, className: 'pp-meta', style: { marginBottom: 4 } },
+                  formatTime(record.at) + ' · ' + record.kindLabel + (record.note ? '：' + record.note : ''),
+                )
+              }),
+            )
+
       return h(
         'details',
         { style: { marginTop: 20 } },
         h('summary', { className: 'pp-section', style: { margin: 0 } }, '审批历史（' + approvals.length + '）'),
-        h(
-          'div',
-          { style: { marginTop: 8 } },
-          approvals.map(function (record, index) {
-            return h(
-              'div',
-              { key: index, className: 'pp-meta', style: { marginBottom: 4 } },
-              formatTime(record.at) + ' · ' + record.kindLabel + (record.note ? '：' + record.note : ''),
-            )
-          }),
-        ),
+        body,
       )
     }
 
@@ -580,7 +590,18 @@ window.__ModuleLoader__.load({
       }
 
       const copy = GATE_COPY[decision.kind]
-      if (!copy) return null
+      // 宿主认得、这一版插件不认得（插件比宿主旧）：照实说一句，别让整张卡静默消失。
+      if (!copy) {
+        return {
+          key: key,
+          title: '等你处理',
+          text:
+            '宿主说有一件事等你裁决，但这一版面板不认识「' + decision.kind +
+            '」：升级插件后再看，或者直接问模型。',
+          evidence: [],
+          only: true,
+        }
+      }
 
       const title =
         decision.kind === 'confirm-part'
@@ -624,9 +645,11 @@ window.__ModuleLoader__.load({
                 {
                   type: 'button',
                   className: 'pp-btn pp-btn-primary',
-                  disabled: gate.busy || done || gate.reason.trim() === '',
+                  // 动作名由宿主的裁决给（spec.yes），这里只补上「处理哪一个」；
+                  // 理由空着也让点 —— 空理由该怎么拒是宿主说了算，它的话要显示出来。
+                  disabled: gate.busy || done,
                   onClick: function () {
-                    gate.submit({ action: 'resolvePart', partId: item.partId }, spec.key)
+                    gate.submit(Object.assign({}, spec.yes, { partId: item.partId }), spec.key)
                   },
                 },
                 '已处理',
@@ -725,7 +748,8 @@ window.__ModuleLoader__.load({
                       {
                         type: 'button',
                         className: rejecting ? 'pp-btn pp-btn-danger' : 'pp-btn pp-btn-primary',
-                        disabled: gate.busy || done || gate.reason.trim() === '',
+                        // 理由空着也让点：拦不拦、怎么拒由宿主说，宿主那句原文才显示得出来。
+                        disabled: gate.busy || done,
                         onClick: function () {
                           gate.submit(rejecting ? spec.no : spec.yes, spec.key)
                         },
@@ -1200,7 +1224,14 @@ window.__ModuleLoader__.load({
                 'div',
                 { className: 'pp-row-text' },
                 h('div', { className: 'pp-row-name' }, item.ok ? item.name : item.slug),
-                h('div', { className: 'pp-row-meta' }, item.ok ? (item.phaseLabel || item.phase) : '读不出来'),
+                h(
+                  'div',
+                  { className: 'pp-row-meta' },
+                  item.ok
+                    ? (item.phaseLabel || item.phase) +
+                      (item.updatedAt ? ' · 最后更新 ' + formatTime(item.updatedAt) : '')
+                    : '读不出来',
+                ),
                 item.ok ? null : h('div', { className: 'pp-problem' }, item.problem),
               ),
               // 有东西在等的项目标出来，并写清是哪一种裁决 —— 不用点进去猜。
@@ -1327,7 +1358,7 @@ window.__ModuleLoader__.load({
         // 也不依赖图标能不能拿到工作区列表 —— 工作区清单由宿主的 /awaiting 给。
         ctx.effect(
           function () {
-            const watch = startWaitingWatch(recallWorkspaces())
+            const watch = startWaitingWatch(recallWorkspaces)
             // 面板提交完裁决后要能立刻催一次：句柄挂在 waitingStore 上，
             // 不再用模块级的可变函数指针。
             waitingStore.refresh = watch.refresh

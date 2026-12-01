@@ -273,3 +273,18 @@ test('没有裁决，或状态自相矛盾时：不给按钮', () => {
   assert.match(broken.text, /多个部分在等确认/)
   assert.equal(broken.yes, undefined)
 })
+
+test('这一版不认识的裁决：也给一张看得见的卡，不静默消失', () => {
+  const spec = pure.gateSpec({
+    decision: { kind: '以后新加的', actions: { yes: { action: 'x' }, no: null } },
+  })
+
+  assert.ok(spec, '不认识的 kind 不能返回 null —— 那等于整张卡凭空消失')
+  assert.match(spec.text, /不认识/)
+  assert.match(spec.text, /以后新加的/)
+})
+
+test('没有裁决、或状态坏了但没给出问题：不给卡', () => {
+  assert.equal(pure.gateSpec({ decision: null }), null)
+  assert.equal(pure.gateSpec({ decision: { kind: null, problem: '' } }), null)
+})
