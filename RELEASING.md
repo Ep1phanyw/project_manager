@@ -60,7 +60,7 @@ npm 发布**不是收录前提**，但发布后市场能显示下载量、安装
 
 ```
 node scripts/check.js     # 32 个模块都能加载
-node test/run.js          # 549 条用例
+node test/run.js          # 586 条用例
 node scripts/pack-check.js # 打包清单自检
 ```
 
@@ -76,9 +76,17 @@ npm pack --dry-run
 
 ## 3. 版本
 
-当前 `0.5.0`。0.4.0 → 0.5.0 是行为变化（0.x 阶段：行为变化跳 minor，修 bug 跳 patch，不承诺兼容）。
+当前 `0.6.0`。0.5.0 → 0.6.0 是行为变化（0.x 阶段：行为变化跳 minor，修 bug 跳 patch，不承诺兼容）。`engines.dsh` 不动，仍是 `>=0.2.3-alpha.2 <0.4.0`。
 
-**0.5.0 发布说明**（按这次改动的顺序；同一份正文存在 `.scratch/release-notes-0.5.0.md`，`.scratch/` 不入库，是给 GitHub Release 用的稿件）：
+**0.6.0 发布说明**（这一版新增的四件事；GitHub Release 正文抄这一节即可）：
+
+- **裁决通知与自动续跑**：任何一次**成功的用户裁决**之后，插件给当前主对话排一条队列消息，一句话说清「用户刚做了什么、请接着做什么」，例如「用户刚在面板里确认了部分 P1（项目 demo）：请继续……」。命令路径直接发回调用会话；面板路径按工作区找最近活跃的主对话会话，**找不到、或排不进去就静默退回「待通知」** —— 记到项目目录的 `.notice`，模型下一次 `manager_*` 工具结果开头带回并清掉。通知只唤醒、不改变裁决；模型自己调的工具不触发；通知里不塞需要用户再回答的问题。
+- **打回理由回传**：打回一个「待确认」的部分时写的理由原话，下一次重派这个部分时**原样**进子对话的提示词，与「上一轮这里没过」的检查明细并列，两者都有就都写。
+- **逐部分确认**：命令支持带编号 —— `/manager confirm [P编号] [说明]`、`/manager decline [P编号] [理由]`；多个部分同时待确认时逐条列编号与材料、要求带编号一次处理一个（不再是「记录坏了」的死路），只剩一个时不带编号照旧。面板上每个待确认的部分各一张卡，各自带确认 / 打回按钮，提交时把部分编号原样交给宿主。
+- **接口先讲清**：派分提示词要求子对话开工前先在架构轴写一条以「接口：」开头的草案（谁在调、入参 / 返回 / 错误 / 顺序），收工再写一条以「接口变化：」开头的回答（变深 / 变浅 / 没变，并给理由）。报 `done` 却缺任一条算「回报不合规」、可以重试；仍落在 `parts.md` 的 `### 审查`，不新增状态文件格式，旧记录照读照验收。
+- **兼容性**：`格式：2` 不升；没有这两条接口记录的旧项目照常打开与验收；旧项目里没做完的部分重新派分时按新协议走；`engines.dsh` 范围不变。
+
+**0.5.0 发布说明（历史）**（按当时的改动顺序；同一份正文存在 `.scratch/release-notes-0.5.0.md`，`.scratch/` 不入库，是给 GitHub Release 用的稿件）：
 
 - **流程换轨**：建项目第一步从对话式访谈换成 wayfinder —— 把「要往哪走」画成 `.scratch/<名字>/map.md` 加一串决定工单 `.scratch/<名字>/decisions/NN-*.md`，一次会话解一张，解到「够 to-spec 写出 spec」为止，再交给 to-spec → to-tickets。随包的 `grill-with-docs` 退役（正文与两条注册都删掉）。
 - **两个审查技能随包**：`improve-codebase-architecture` 与 `code-review` 随包分发、只给用户手动调用（别名 `project-manager-architecture` / `project-manager-review`），不进建项目流程；子对话的审查要点（架构扫描、两轴自审、12 条坏味道、固定点）内联进每份派分提示词。
@@ -102,7 +110,7 @@ npm publish --access public
 
 发布之后**不要相信 `+ name@version` 那行**：
 
-1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.5.0），`dist.tarball` 能下载。
+1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.6.0），`dist.tarball` 能下载。
 2. 在干净 profile 里真装一遍：`dsh plugin --profile test add dsh-project-manager-plugin`。
 3. 新包名可能先留一个 `0.0.0-stage` 占位壳；国内镜像还可能把旧壳当 `latest`（`registry.npmmirror.com`），必要时让它重新抓取：`curl -X PUT https://registry.npmmirror.com/dsh-project-manager-plugin/sync`。
 
