@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { formatStatus } from '../lib/format.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { approved } from './world.js'
+import { REVIEW, approved } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -15,6 +15,7 @@ const DONE = {
     status: 'done',
     summary: '做完了',
     evidence: ['test：node --test 全绿'],
+    review: REVIEW,
   },
 }
 

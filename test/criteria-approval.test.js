@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { approved } from './world.js'
+import { REVIEW, approved } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
 const DONE = {
   ok: true,
-  report: { status: 'done', summary: '做完了', evidence: ['test：ok'] },
+  report: { status: 'done', summary: '做完了', evidence: ['test：ok'], review: REVIEW },
 }
 
 function criterion(text, command, extra = {}) {

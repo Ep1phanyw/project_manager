@@ -13,7 +13,7 @@ The issue tracker is this repo's own convention: one feature per directory, spec
 
 2. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
 
-Check with the user that these seams match their expectations.
+Check with the user that these seams match their expectations (one question round; see [Asking the user](#asking-the-user)).
 
 3. Write the spec using the template below, then publish it to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.
 
@@ -72,3 +72,16 @@ A description of the things that are out of scope for this spec.
 Any further notes about the feature.
 
 </spec-template>
+
+## Asking the user
+
+to-spec synthesises; it does not interview. The one thing it asks is the seam confirmation in step 2, and that confirmation is **one `ask_user_question` call** carrying the round's 3–6 questions, not a chat.
+
+- **Options**: 2–4 options per question plus a custom answer. The recommended option goes first and its label starts with "推荐".
+- Ask which seam to test at: the proposed seam first and recommended, whether a higher seam (fewer across the codebase) or a lower one (cheaper to fake) is worth considering. The custom answer is where the user names a seam you missed.
+- **Multi-select** only where several seams can coexist; otherwise keep the round single-choice.
+- **Facts are not questions**: decide what you can from the codebase; ask only the user's side.
+
+When the tool is not available in this environment, say "这个环境没有选择框" and write the same questions as a numbered list with one recommended answer per item, then wait for the user to answer. Do not report blocked, and do not silently skip the round.
+
+Child conversations never ask the user directly: they report `needs-user-verification` or `blocked` with material, and the main conversation asks. The project panel's buttons and forms are the same kind of choice box: once the user has clicked there, do not ask again in the conversation.

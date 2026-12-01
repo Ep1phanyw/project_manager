@@ -93,6 +93,31 @@ test('装好之后注册了 /manager 命令与七个工具', () => {
   ])
 })
 
+test('/manager 的十三个关键字一个没少：面板扩了边界，命令仍是兜底', () => {
+  const { commands } = install('D:\\plugin')
+  const hint = commands[0].input.hint
+
+  for (const keyword of [
+    'status',
+    'approve',
+    'reject',
+    'confirm',
+    'decline',
+    'resolve',
+    'accept',
+    'abandon',
+    'criteria',
+    'migrate',
+    'contract',
+    'approve-criteria',
+    'doctor',
+  ]) {
+    assert.match(hint, new RegExp('(^|[\\s|\\[])(' + keyword + ')(?=$|[\\s|\\]])'), keyword)
+  }
+  // 多项目时指定项目名那条用法也还在。
+  assert.match(hint, /项目名/)
+})
+
 test('/manager 在还没有项目时给出建项目的流程，而不是一句报错', async () => {
   const workspace = emptyWorkspace()
   try {

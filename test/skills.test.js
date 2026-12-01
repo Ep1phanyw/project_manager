@@ -17,6 +17,7 @@ import {
   skillRegistrations,
   standaloneSkillRegistrations,
 } from '../lib/skills.js'
+import { registerTools } from '../lib/tool-defs.js'
 
 function fakeRoot(present = ['wayfinder', 'to-spec']) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-skills-'))
@@ -76,6 +77,61 @@ test('wayfinder 正文带上了地图、决定工单、六段骨架与交棒约�
 
   // 技能缺装时的内联兜底。
   assert.match(body, /not installed/)
+})
+
+test('三份流程技能正文都写明了提问协议：一轮成批问、推荐在前、允许自定义、没工具就列编号清单', () => {
+  for (const name of ['wayfinder', 'to-spec', 'to-tickets']) {
+    const body = readSkill(name, bundledRoot(), null)
+
+    // 协议是一节写清楚的规矩，不是散落的一句提醒。
+    assert.match(body, /## Asking the user/, `${name} 要有一节提问协议`)
+    assert.match(body, /ask_user_question/, `${name} 要点名提问工具`)
+
+    // 轮次模板：一次调用带 3–6 题；2–4 个选项 + 自定义；推荐项排第一并标「推荐」。
+    assert.match(body, /3–6/, `${name} 要写清一轮几题`)
+    assert.match(body, /recommended option goes first/, `${name} 要写推荐在前`)
+    assert.match(body, /"推荐"/, `${name} 要写推荐项怎么标`)
+    assert.match(body, /custom answer/, `${name} 要允许自定义答案`)
+    assert.match(body, /Multi-select/, `${name} 要写清什么时候开多选`)
+
+    // 没有提问工具时的兜底：先说明没有选择框，再列编号清单；不报阻塞、不静默跳过。
+    assert.match(body, /这个环境没有选择框/, `${name} 要写清楚没工具时怎么说`)
+    assert.match(body, /numbered list/, `${name} 要写清兜底是编号清单`)
+    assert.match(body, /Do not report blocked/, `${name} 不许把「没有选择框」当阻塞`)
+
+    // 子对话不直接问用户，面板按钮算选项框。
+    assert.match(body, /Child conversations never ask the user/, `${name} 要写子对话怎么走`)
+    assert.match(body, /panel/, `${name} 要把面板按钮算作选项框`)
+  }
+})
+
+test('提问协议按每步的场景落地：wayfinder 的开放题、to-spec 的 seam、to-tickets 的拆单', () => {
+  const wayfinder = readSkill('wayfinder', bundledRoot(), null)
+  // 开放题判据：能列出两个以上方向就做候选 + 推荐 + 自定义；列不出就自由输入。
+  assert.match(wayfinder, /Open design questions/)
+  assert.match(wayfinder, /two or more plausible directions/)
+  assert.match(wayfinder, /free-form/)
+  // 验收标准两段问法：先问「哪些算做完」，再逐条问「怎么核对」；判断型直接写在选项里。
+  assert.match(wayfinder, /Acceptance criteria are a question round/)
+  assert.match(wayfinder, /count as done/)
+  assert.match(wayfinder, /only the user can judge it by eye/)
+  // 阻塞材料也走提问框（解除后重派 / 改标准 / 换方案 / 自定义）。
+  assert.match(wayfinder, /unblock and re-dispatch/)
+  assert.match(wayfinder, /change the acceptance criterion/)
+  assert.match(wayfinder, /switch approach/)
+
+  const toSpec = readSkill('to-spec', bundledRoot(), null)
+  // to-spec 不访谈，只确认测试 seam —— 上游「Do NOT interview」这句还在。
+  assert.match(toSpec, /Do NOT interview the user/)
+  assert.match(toSpec, /seam/)
+  assert.match(toSpec, /one `ask_user_question` call/)
+
+  const toTickets = readSkill('to-tickets', bundledRoot(), null)
+  // 拆单确认：粒度、阻塞边、合并或再拆，各带推荐与自定义。
+  assert.match(toTickets, /Quiz the user/)
+  assert.match(toTickets, /granularity/)
+  assert.match(toTickets, /blocking edges/)
+  assert.match(toTickets, /merge or split/i)
 })
 
 test('包里自带的两个独立技能都能读到正文：架构扫描要自带附件要点与深度模块词汇', () => {
@@ -237,6 +293,18 @@ test('流程指令是短的：第一步指到 wayfinder，正文走 manager_flow
     assert.match(brief, /project-manager-wayfinder/)
     assert.match(brief, /1\. 用 manager_flow_skill 取 wayfinder 的正文/)
     assert.doesNotMatch(brief, /grill-with-docs|project-manager-grill/)
+
+    // 提问协议在流程引导里也有一句：成批问、推荐在前、没工具就列编号清单。
+    assert.match(brief, /ask_user_question/)
+    assert.match(brief, /3–6/)
+    assert.match(brief, /推荐/)
+    assert.match(brief, /这个环境没有选择框/)
+    assert.match(brief, /编号清单/)
+    // 立项时目标与验收标准也先用提问框问出来：先问「哪些算做完」，再逐条问「怎么核对」。
+    assert.match(brief, /manager_start/)
+    assert.match(brief, /哪些算做完/)
+    assert.match(brief, /怎么核对/)
+
     assert.ok(brief.split('\n').length < 20, '指令应该短')
     assert.doesNotMatch(brief, /正文 wayfinder/)
   } finally {
@@ -335,4 +403,29 @@ test('本地有就用本地的，本地没有就用包里的', () => {
     rmSync(bundled, { recursive: true, force: true })
     rmSync(local, { recursive: true, force: true })
   }
+})
+
+test('manager_start 的描述要求先问后用：目标与验收标准都用提问框问出来', () => {
+  const list = []
+  registerTools({
+    ctx: { effect: (fn) => fn(), tools: { register: (definition) => list.push(definition) } },
+    stateFor: () => ({}),
+    deps: {
+      commandName: 'manager',
+      evidenceTypes: ['test'],
+      arming: { isArmed: () => true },
+      listProjects: async () => [],
+    },
+  })
+
+  const start = list.find((item) => item.name === 'manager_start')
+  const block = list.find((item) => item.name === 'manager_block')
+
+  // 先问「哪些算做完」，再逐条问「怎么核对」，判断型标准直接在选项里表达。
+  assert.match(start.description, /ask_user_question/)
+  assert.match(start.description, /哪些算做完/)
+  assert.match(start.description, /怎么核对/)
+  assert.match(start.description, /判断型/)
+  // 只加在 start 上：别的工具描述不扯提问协议，免得噪音。
+  assert.doesNotMatch(block.description, /ask_user_question/)
 })

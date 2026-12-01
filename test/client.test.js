@@ -24,13 +24,14 @@ globalThis.__PROJECT_PANEL_HOOKS__ = {}
 
 await import('../client.js')
 
-// 假 React：这里只跑工厂函数，不渲染任何组件（组件只在浏览器里被调用）。
+// 假 React：只跑工厂函数与组件函数，不渲染 DOM。createElement 造一棵能遍历的树，
+// 好让「更多操作」区与「自检」抽屉的**初始渲染**也能被断言（交互仍只能由用户在界面上点）。
 const react = {
-  createElement() {
-    return null
+  createElement(type, props, ...children) {
+    return { type, props: props || {}, children }
   },
   useState(initial) {
-    return [initial, function () {}]
+    return [typeof initial === 'function' ? initial() : initial, function () {}]
   },
   useEffect() {},
   useRef(value) {
@@ -52,6 +53,30 @@ const plugin = captured.definition.factory(function require(name) {
 })
 
 const pure = globalThis.__PROJECT_PANEL_HOOKS__.pure
+
+/** 把一棵假 React 树摊成文本，供「画出来的是什么」的断言用。 */
+function textOf(node) {
+  if (node === null || node === undefined || node === false) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join(' ')
+  return textOf(node.children)
+}
+
+/** 按元素类型/属性挑出节点：组件树是普通对象，断言不需要真 DOM。 */
+function findAll(node, predicate, out = []) {
+  if (node === null || node === undefined || typeof node !== 'object') return out
+  if (Array.isArray(node)) {
+    node.forEach(function (child) {
+      findAll(child, predicate, out)
+    })
+    return out
+  }
+  if (predicate(node)) out.push(node)
+  findAll(node.children, predicate, out)
+  return out
+}
+
+function noop() {}
 
 test('浏览器半能取到纯判定（钩子装上了）', () => {
   assert.ok(pure, 'client.js 应该把纯判定挂到测试钩子上')
@@ -202,9 +227,10 @@ test('计划待批准：卡片有同意与打回两个动作，身份能对上',
 
   const spec = pure.gateSpec(detail)
 
-  assert.equal(spec.title, '等你批准计划')
-  assert.match(spec.text, /3 个部分/)
-  assert.match(spec.text, /2 条验收标准/)
+  assert.equal(spec.title, '这份计划等你点头')
+  assert.match(spec.text, /3 块/)
+  assert.match(spec.text, /2 条「怎样算做完」/)
+  assert.doesNotMatch(spec.text, /验收标准|覆盖|派分/)
   assert.deepEqual(spec.yes, { action: 'approvePlan' })
   assert.equal(spec.noLabel, '打回')
   assert.equal(spec.only, undefined)
@@ -228,7 +254,7 @@ test('判断型确认：标题带上是哪一部分，打回也带着它', () =>
 
   const spec = pure.gateSpec(detail)
 
-  assert.equal(spec.title, '等你确认：P2「做登录页」')
+  assert.equal(spec.title, '这块活等你确认：P2「做登录页」')
   assert.equal(spec.text, '界面做完了')
   assert.deepEqual(spec.evidence, ['docs/a.png'])
   assert.deepEqual(spec.no, { action: 'declinePart', partId: 'P2', requiresReason: true })
@@ -287,4 +313,250 @@ test('这一版不认识的裁决：也给一张看得见的卡，不静默消�
 test('没有裁决、或状态坏了但没给出问题：不给卡', () => {
   assert.equal(pure.gateSpec({ decision: null }), null)
   assert.equal(pure.gateSpec({ decision: { kind: null, problem: '' } }), null)
+})
+
+// ── 详情页「更多操作」：五个维护动作 ──────────────────────
+
+test('五个维护动作的动作名与状态机同名，按钮名与确认提示都用大白话', () => {
+  const actions = pure.moreActions()
+
+  assert.deepEqual(
+    actions.map((action) => action.action),
+    ['abandonProject', 'reopenCriteria', 'reopenContract', 'approveCriteria', 'migrateProject'],
+  )
+  assert.deepEqual(
+    actions.map((action) => action.label),
+    ['放弃这个项目', '重读「怎样算做完」', '重新登记「不许改的文件」', '只批准某条的核对方法', '把老项目升级成新版'],
+  )
+  // 命令名不进按钮正文，放在悬停提示里：会用命令的人找得到，不用的人不受干扰。
+  assert.deepEqual(
+    actions.map((action) => action.command),
+    ['abandon', 'criteria', 'contract', 'approve-criteria', 'migrate'],
+  )
+
+  // 按钮名与确认提示里不堆行话 —— 这正是用户打回时提的那条要求。
+  const jargon = /契约|指纹|验收标准|迁移|覆盖|派分|判断型/
+  for (const action of actions) {
+    assert.doesNotMatch(action.label, jargon, action.action + ' 的按钮名')
+    assert.doesNotMatch(action.confirm, jargon, action.action + ' 的确认提示')
+    assert.doesNotMatch(action.confirmLabel, jargon, action.action + ' 的确认按钮')
+  }
+
+  // 放弃是危险动作：必填理由，还讲清文件不会删。意思靠日常话表达，不用「存档」这种词。
+  assert.equal(actions[0].danger, true)
+  assert.equal(actions[0].requiresReason, true)
+  assert.match(actions[0].confirm, /不会删/)
+  assert.match(actions[0].confirm, /不会删/)
+  assert.match(actions[0].reasonPlaceholder, /必填/)
+
+  // 单条批准要勾 AC 编号；升级讲清先备份。
+  assert.equal(actions[3].needsIds, true)
+  assert.match(actions[4].confirm, /backup-v1/)
+
+  for (const action of actions) {
+    assert.equal(typeof action.confirm, 'string')
+    assert.ok(action.confirm.length > 0, action.action)
+    assert.equal(typeof action.confirmLabel, 'string')
+  }
+
+  // 每次返回新对象：调用方改它不会污染下一份视图。
+  actions[0].label = '被改过'
+  assert.equal(pure.moreActions()[0].label, '放弃这个项目')
+})
+
+test('待批准的检查编号只从宿主给的数据里取', () => {
+  assert.deepEqual(
+    pure.pendingCriteriaIds({
+      criteria: [
+        { id: 'AC-1', text: '能登录', pendingApproval: false },
+        { id: 'AC-2', text: '能退出', pendingApproval: true },
+      ],
+    }),
+    ['AC-2'],
+  )
+  assert.deepEqual(pure.pendingCriteriaIds({ criteria: [] }), [])
+  assert.deepEqual(pure.pendingCriteriaIds(null), [])
+})
+
+test('更多操作区画出五个维护动作的入口，悬停提示里带对应命令', () => {
+  const detail = {
+    criteria: [{ id: 'AC-2', text: '能退出', pendingApproval: true }],
+  }
+
+  const tree = pure.DetailExtras({ detail, submit: noop, busy: false, result: null })
+  const text = textOf(tree)
+
+  assert.match(text, /更多操作/)
+  for (const label of [
+    '放弃这个项目',
+    '重读「怎样算做完」',
+    '重新登记「不许改的文件」',
+    '只批准某条的核对方法',
+    '把老项目升级成新版',
+  ]) {
+    assert.ok(text.includes(label), label)
+  }
+  const buttons = findAll(tree, (node) => node.type === 'button')
+  assert.equal(buttons.length, 5)
+  assert.deepEqual(
+    buttons.map((node) => node.props.title),
+    [
+      '对应命令：/manager abandon',
+      '对应命令：/manager criteria',
+      '对应命令：/manager contract',
+      '对应命令：/manager approve-criteria',
+      '对应命令：/manager migrate',
+    ],
+  )
+  // 初始没有打开任何确认块：危险动作必须先展开才可能提交。
+  assert.equal(findAll(tree, (node) => node.className === 'pp-confirm').length, 0)
+})
+
+test('放弃项目：理由空着不让确认，填了才让点；宿主原文失败时照实显示', () => {
+  const abandon = pure.moreActions()[0]
+  const base = {
+    spec: abandon,
+    detail: { criteria: [] },
+    pending: [],
+    picked: [],
+    busy: false,
+    result: null,
+    onToggle: noop,
+    onReason: noop,
+    onConfirm: noop,
+    onCancel: noop,
+  }
+
+  const empty = pure.moreConfirmView({ ...base, reason: '   ' })
+  assert.match(textOf(empty), /不会删/)
+  assert.equal(findAll(empty, (node) => node.type === 'textarea').length, 1)
+  assert.equal(findAll(empty, (node) => node.type === 'button')[0].props.disabled, true)
+
+  const filled = pure.moreConfirmView({ ...base, reason: '不想做了' })
+  assert.equal(findAll(filled, (node) => node.type === 'button')[0].props.disabled, false)
+
+  const failed = pure.moreConfirmView({
+    ...base,
+    reason: '不想做了',
+    result: { ok: false, key: 'more:abandonProject', problem: '放弃项目必须写理由' },
+  })
+  assert.match(textOf(failed), /放弃项目必须写理由/)
+
+  // 宿主原话里带行话时：原话照旧显示，后面补一句人话，不替换原文。
+  const jargon = pure.moreConfirmView({
+    ...base,
+    reason: '不想做了',
+    result: { ok: false, key: 'more:abandonProject', problem: '契约文件指纹对不上' },
+  })
+  assert.match(textOf(jargon), /契约文件指纹对不上/)
+  assert.match(textOf(jargon), /人话：/)
+})
+
+test('单独批准检查：勾选候选只来自待批准标准，没勾不让提交', () => {
+  const approve = pure.moreActions().filter((action) => action.action === 'approveCriteria')[0]
+  const detail = {
+    criteria: [
+      { id: 'AC-1', text: '能登录', pendingApproval: true },
+      { id: 'AC-2', text: '能退出', pendingApproval: true },
+      { id: 'AC-3', text: '已批过', pendingApproval: false },
+    ],
+  }
+  const base = {
+    spec: approve,
+    detail,
+    pending: pure.pendingCriteriaIds(detail),
+    reason: '',
+    busy: false,
+    result: null,
+    onToggle: noop,
+    onReason: noop,
+    onConfirm: noop,
+    onCancel: noop,
+  }
+
+  const noPick = pure.moreConfirmView({ ...base, picked: [] })
+  const boxes = findAll(noPick, (node) => node.type === 'input')
+  assert.equal(boxes.length, 2, '只列待批准的两条')
+  assert.match(textOf(noPick), /AC-1/)
+  assert.match(textOf(noPick), /AC-2/)
+  assert.doesNotMatch(textOf(noPick), /AC-3/)
+  assert.equal(findAll(noPick, (node) => node.type === 'button')[0].props.disabled, true)
+
+  const picked = pure.moreConfirmView({ ...base, picked: ['AC-2'] })
+  assert.equal(findAll(picked, (node) => node.type === 'button')[0].props.disabled, false)
+  assert.equal(findAll(picked, (node) => node.type === 'input')[1].props.checked, true)
+})
+
+test('没有待批准的检查时说清楚，而不是给一个空勾选框组', () => {
+  const approve = pure.moreActions().filter((action) => action.action === 'approveCriteria')[0]
+  const view = pure.moreConfirmView({
+    spec: approve,
+    detail: { criteria: [] },
+    pending: [],
+    reason: '',
+    picked: [],
+    busy: false,
+    result: null,
+    onToggle: noop,
+    onReason: noop,
+    onConfirm: noop,
+    onCancel: noop,
+  })
+
+  assert.match(textOf(view), /没有要重新批准的核对方法/)
+  assert.equal(findAll(view, (node) => node.type === 'input').length, 0)
+})
+
+test('行话解释：宿主原话一个字不改，只在后面补一行人话', () => {
+  assert.equal(pure.plainProblem(''), '')
+  assert.equal(pure.plainProblem('放弃项目必须写理由'), '放弃项目必须写理由')
+
+  const one = pure.plainProblem('契约文件指纹对不上')
+  assert.ok(one.startsWith('契约文件指纹对不上'), '原话要排在最前面，一字不改')
+  assert.match(one, /\n人话：/)
+  assert.match(one, /「契约」/)
+  assert.match(one, /「指纹」/)
+
+  const many = pure.plainProblem('验收标准在迁移之后要重新批准')
+  assert.ok(many.startsWith('验收标准在迁移之后要重新批准'))
+  assert.match(many, /「验收标准」/)
+  assert.match(many, /「迁移」/)
+})
+
+test('维护动作的回执只属于提交时的那一个动作', () => {
+  assert.equal(pure.moreResultOf({ key: 'more:reopenCriteria', ok: true }, 'reopenCriteria').ok, true)
+  assert.equal(pure.moreResultOf({ key: 'more:abandonProject', ok: true }, 'reopenCriteria'), null)
+  assert.equal(pure.moreResultOf(null, 'reopenCriteria'), null)
+})
+
+// ── 顶部「自检」抽屉 ──────────────────────────────────────
+
+test('自检抽屉：报告原样显示，读不到就说清哪一步；全程只读、不要求会话武装', () => {
+  const ready = pure.DoctorDrawer({
+    state: {
+      status: 'ready',
+      payload: { ok: true, workspace: '/tmp', text: 'manager 自检\n\nDSH 版本：0.3.0' },
+    },
+    onRefresh: noop,
+    onClose: noop,
+  })
+  assert.match(textOf(ready), /manager 自检/)
+  assert.match(textOf(ready), /0\.3\.0/)
+  assert.match(textOf(ready), /不用先在对话里跑过 \/manager/)
+  assert.match(textOf(ready), /和 \/manager doctor 一样/)
+  assert.doesNotMatch(textOf(ready), /装配|技能注册/, '自检说明同样不用行话')
+
+  const failed = pure.DoctorDrawer({
+    state: { status: 'error', problem: '连不上宿主' },
+    onRefresh: noop,
+    onClose: noop,
+  })
+  assert.match(textOf(failed), /连不上宿主/)
+
+  const loading = pure.DoctorDrawer({ state: { status: 'loading' }, onRefresh: noop, onClose: noop })
+  assert.match(textOf(loading), /正在跑自检/)
+
+  assert.equal(pure.doctorText({ ok: true, text: '正文' }), '正文')
+  assert.equal(pure.doctorText({ ok: false, problem: '读取失败' }), '读取失败')
+  assert.equal(pure.doctorText(null), '')
 })

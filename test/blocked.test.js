@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { formatBlockReport } from '../lib/format.js'
 import { checked } from './fixtures.js'
-import { approved } from './world.js'
+import { REVIEW, approved } from './world.js'
 
 const DONE_REPORT = {
   ok: true,
@@ -11,6 +11,7 @@ const DONE_REPORT = {
     status: 'done',
     summary: '登录页做完了',
     evidence: ['test：node --test 全绿（12 条）'],
+    review: REVIEW,
   },
 }
 

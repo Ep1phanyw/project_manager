@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
+import { REVIEW } from './world.js'
 
 const AT = '2026-11-23T00:00:00.000Z'
 
@@ -15,6 +16,7 @@ const DONE = {
   status: 'done',
   summary: '做完了',
   evidence: ['test：157/157 通过'],
+  review: REVIEW,
 }
 
 /** 一路跑到所有部分验收通过，停在收尾验收前。 */

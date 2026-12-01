@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
+import { REVIEW } from './world.js'
 
 const AT = '2026-11-23T00:00:00.000Z'
 
@@ -15,6 +16,7 @@ const DONE = {
   status: 'done',
   summary: '做完了',
   evidence: ['test：一条通过的用例'],
+  review: REVIEW,
 }
 
 function stateOn(store) {

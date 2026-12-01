@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { world } from './world.js'
+import { REVIEW, world } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
 const DONE = {
   ok: true,
-  report: { status: 'done', summary: '做完了', evidence: ['test：check 通过'] },
+  report: { status: 'done', summary: '做完了', evidence: ['test：check 通过'], review: REVIEW },
 }
 
 /** 部分验收时检查过；收尾时可以换成 fail，模拟「合起来跑就崩」。 */

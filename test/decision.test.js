@@ -6,7 +6,7 @@ import { formatStatus } from '../lib/format.js'
 import { projectDetail } from '../lib/panel-data.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { started as worldStarted } from './world.js'
+import { REVIEW, started as worldStarted } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -99,7 +99,7 @@ test('判断型部分等确认时，裁决是确认那一个部分，材料一�
 
 test('收尾验收跑完等点头时，裁决是确认收尾验收，打回落到收尾', async () => {
   const { state } = approved({
-    report: { status: 'done', summary: '做完了', evidence: ['test：全绿'] },
+    report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
   })
 
   await state.dispatchNext({})
@@ -203,7 +203,7 @@ test('阻塞与待确认同时开着时，先给解除阻塞，并把其余数�
 
 test('收尾验收的五种进度：未到、待跑、等确认、被打回、已完成', async () => {
   const { state } = approved({
-    report: { status: 'done', summary: '做完了', evidence: ['test：全绿'] },
+    report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
   })
 
   assert.deepEqual(state.status().project.acceptanceStage, { state: 'none' })

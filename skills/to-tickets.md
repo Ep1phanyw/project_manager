@@ -46,13 +46,7 @@ Present the proposed breakdown as a numbered list. For each ticket, show:
 - **Blocked by**: which other tickets (if any) must complete first
 - **What it delivers**: the end-to-end behaviour this ticket makes work
 
-Ask the user:
-
-- Does the granularity feel right? (too coarse / too fine)
-- Are the blocking edges correct: does each ticket only depend on tickets that genuinely gate it?
-- Should any tickets be merged or split further?
-
-Iterate until the user approves the breakdown.
+Then ask the three questions below in **one `ask_user_question` round** (3–6 questions, recommended first — see [Asking the user](#asking-the-user)): does the granularity feel right, are the blocking edges correct, and should any tickets be merged or split further. Iterate until the user approves the breakdown.
 
 ### 5. Publish the tickets to the tracker this repo uses
 
@@ -102,3 +96,16 @@ The end-to-end behaviour this ticket makes work, from the user's perspective, no
 </issue-template>
 
 In either form, avoid specific file paths or code snippets: they go stale fast. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
+
+## Asking the user
+
+Every question round is **one `ask_user_question` call** carrying the round's 3–6 questions, not one message per question; wait for the answers before the next round.
+
+- **Options**: 2–4 options per question plus a custom answer. The recommended option goes first and its label starts with "推荐".
+- **Multi-select** only where several answers can coexist; the ticket quiz is single-choice per question.
+- The quiz in step 4 is exactly one round: **granularity** (just right, recommended and first / too coarse / too fine), **blocking edges** (correct as proposed, recommended / an edge over-constrains / an edge is missing), and **merge or split** (keep as proposed, recommended / merge these / split that) — each with a custom answer so the user can point at a specific ticket.
+- **Facts are not questions**: decide what you can from the spec and the codebase; ask only the user's side.
+
+When the tool is not available in this environment, say "这个环境没有选择框" and write the round as a numbered list with one recommended answer per item, then wait for the user to answer item by item. Do not report blocked, and do not silently skip the round.
+
+Child conversations never ask the user directly: they report `needs-user-verification` or `blocked` with material, and the main conversation asks. The project panel's buttons and forms are the same kind of choice box: do not ask in the conversation what the user already clicked.

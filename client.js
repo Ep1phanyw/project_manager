@@ -118,6 +118,23 @@ window.__ModuleLoader__.load({
         padding:6px 0;border-top:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
       .pp-candidates .pp-line:first-child{padding-top:0;border-top:none}
       .pp-page details > summary{cursor:pointer}
+      .pp-more{margin-top:20px}
+      .pp-more-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+      .pp-confirm{margin-top:10px;padding:10px 12px;border-radius:10px;
+        background:var(--dsw-alias-bg-layer-2,transparent);
+        border:1px dashed color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 70%,transparent)}
+      .pp-check{display:flex;align-items:baseline;gap:6px;margin-top:6px;font-size:12px;cursor:pointer;
+        color:var(--dsw-alias-label-primary,inherit)}
+      .pp-check input{margin:0;cursor:pointer}
+      .pp-drawer{position:fixed;top:0;right:0;bottom:0;z-index:80;width:min(620px,100%);box-sizing:border-box;
+        overflow:auto;padding:22px 24px 32px;background:var(--dsw-alias-bg-overlay,#fff);
+        border-left:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 55%,transparent);
+        box-shadow:-12px 0 32px rgba(0,0,0,.18)}
+      .pp-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+      .pp-doctor{margin:10px 0 0;padding:10px 12px;border-radius:8px;overflow-wrap:anywhere;white-space:pre-wrap;
+        font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+        background:var(--dsw-alias-bg-layer-2,transparent);
+        border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
     `
 
     /**
@@ -437,12 +454,365 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ── 大白话 ──────────────────────────────────────────────
+    // 面板的按钮名、确认提示、错误提示一律用日常话；必须出现行话时，紧跟一句
+    // 人话解释。宿主原文一个字不改，只在后面补一行「人话：…」—— 命令回话与
+    // 面板看到的仍是同一段原文（见 ADR-0009 第 6 条）。
+
+    /** 行话 → 一句人话。同一个词只解释一次；没有行话就不硬塞解释。 */
+    const PLAIN_HINTS = [
+      [/契约/, '「契约」是说好谁也不许改的文件（测试、脚本这些，用来核对结果）。'],
+      [/指纹/, '「指纹」是插件记下的文件当时长什么样；内容一变就对不上。'],
+      [/验收标准/, '「验收标准」就是你们说好的「怎样算做完」。'],
+      [/迁移|旧格式/, '「迁移」就是把旧版插件留下的项目文件换成新版能读能动的写法。'],
+      [/在飞|断在半路/, '「在飞」是已经交给子对话、还没回报的活。'],
+      [/越界/, '「越界」是动了计划里没写过的文件。'],
+      [/武装/, '「武装」是先在对话里敲过一次 /manager。'],
+      [/判断型/, '「判断型」是只能靠你亲眼看、没有命令能自动核对的标准。'],
+    ]
+
+    /**
+     * 宿主原话 + 一行人话解释。原文一个字不改，解释另起一行；
+     * 没有行话时原样返回（不替用户脑补）。
+     */
+    function plainProblem(text) {
+      const raw = String(text || '')
+      const hints = []
+      PLAIN_HINTS.forEach(function (entry) {
+        if (entry[0].test(raw) && hints.indexOf(entry[1]) < 0) hints.push(entry[1])
+      })
+      if (hints.length === 0) return raw
+      return raw + '\n人话：' + hints.join('')
+    }
+
+    // ── 详情页「更多操作」：五个维护动作 ─────────────────────────
+    // 动作名、理由要求与确认文案写在这里；按钮名与确认提示用大白话，
+    // 真正的命令名放在按钮的悬停提示里（会用命令的人找得到，不用的人不受干扰）。
+    // 前置条件**不在这里重算** —— 状态机是唯一的判定者，失败时把它的原文显示出来。
+
+    const MORE_ACTIONS = [
+      {
+        action: 'abandonProject',
+        command: 'abandon',
+        label: '放弃这个项目',
+        danger: true,
+        requiresReason: true,
+        reasonPlaceholder: '为什么停下来？（必填，一句话就行）',
+        confirm:
+          '放弃以后，这个项目只会留下给人看，别的什么都不会再动，文件也不会删。想接着做，得换个新名字重新开一个项目。',
+        confirmLabel: '确定放弃',
+      },
+      {
+        action: 'reopenCriteria',
+        command: 'criteria',
+        label: '重读「怎样算做完」',
+        confirm:
+          '如果你刚手动改过「怎样算做完」那份清单，点这里让插件重新读一遍。读完之后，原来批准过的计划不算数了，要重新批准一次才能接着做。',
+        confirmLabel: '确定重读',
+      },
+      {
+        action: 'reopenContract',
+        command: 'contract',
+        label: '重新登记「不许改的文件」',
+        confirm:
+          '「不许改的文件」是说好谁也不许动的文件：测试、脚本这些，用来核对结果。你确实改过它们之后，点这里让插件把新的内容记下来。之后要重新批准一次计划才能接着做。',
+        confirmLabel: '确定重新登记',
+      },
+      {
+        action: 'approveCriteria',
+        command: 'approve-criteria',
+        label: '只批准某条的核对方法',
+        needsIds: true,
+        confirm:
+          '「核对方法」是一条「怎样算做完」具体怎么验：跑什么命令、看哪个文件、还是你亲眼看。只改了核对方法、说法没变时，勾上那几条批准就行，整份计划不用重批。',
+        confirmLabel: '确定批准勾选的',
+      },
+      {
+        action: 'migrateProject',
+        command: 'migrate',
+        label: '把老项目升级成新版',
+        confirm:
+          '这个项目是旧版插件建的，新版只能看、不能动。升级会先把整个项目复制一份到 backup-v1 文件夹当备份，再改写里面的文件。升级完要重新交一次计划。',
+        confirmLabel: '确定升级',
+      },
+    ]
+
+    /** 五个维护动作的规格（每次给新对象：调用方改它不会污染下一份视图）。 */
+    function moreActions() {
+      return MORE_ACTIONS.map(function (action) {
+        return Object.assign({}, action)
+      })
+    }
+
+    /** 待批准的检查编号：勾选框只从宿主给的数据里取，不自己判「该不该待批准」。 */
+    function pendingCriteriaIds(detail) {
+      const criteria = (detail && detail.criteria) || []
+      return criteria
+        .filter(function (item) {
+          return item && item.pendingApproval === true
+        })
+        .map(function (item) {
+          return item.id
+        })
+    }
+
+    /** 维护动作的回执只属于提交时的那个动作：换了动作就不该继续挂在页面上。 */
+    function moreResultOf(result, action) {
+      if (!result || result.key !== 'more:' + action) return null
+      return result
+    }
+
+    /**
+     * 二次确认块：危险动作的确认、理由输入与 AC 勾选都只是**画**。
+     * 显示哪一块由规格决定（要不要理由、要不要勾选）；「确认」按钮的禁用只表达
+     * 「这次表单还没填完」—— 真正的拒绝仍由宿主给（见 ADR-0009「不在前端重算前置条件」）。
+     */
+    function moreConfirmView(view) {
+      const spec = view.spec
+      const pending = view.pending || []
+      const picked = view.picked || []
+      const busy = view.busy === true
+      const result = view.result || null
+      const texts = {}
+      ;((view.detail && view.detail.criteria) || []).forEach(function (item) {
+        if (item && item.id) texts[item.id] = item.text || ''
+      })
+
+      const disabled =
+        busy ||
+        (spec.requiresReason === true && String(view.reason || '').trim() === '') ||
+        (spec.needsIds === true && picked.length === 0)
+
+      return h(
+        'div',
+        { className: 'pp-confirm' },
+        h('p', { className: 'pp-text' }, spec.confirm),
+        spec.needsIds === true
+          ? h(
+              'div',
+              null,
+              pending.length === 0
+                ? h('p', { className: 'pp-quiet' }, '现在没有要重新批准的核对方法。')
+                : h(
+                    'div',
+                    null,
+                    h('p', { className: 'pp-meta' }, '勾选要批准的编号（可以多选）：'),
+                    pending.map(function (id) {
+                      return h(
+                        'label',
+                        { key: id, className: 'pp-check' },
+                        h('input', {
+                          type: 'checkbox',
+                          checked: picked.indexOf(id) >= 0,
+                          onChange: function () {
+                            view.onToggle(id)
+                          },
+                        }),
+                        id + (texts[id] ? '　' + texts[id] : ''),
+                      )
+                    }),
+                  ),
+            )
+          : null,
+        spec.requiresReason === true
+          ? h('textarea', {
+              className: 'pp-reason',
+              placeholder: spec.reasonPlaceholder || '理由（必填）',
+              value: view.reason || '',
+              onChange: function (event) {
+                view.onReason(event.target.value)
+              },
+            })
+          : null,
+        result
+          ? h(
+              'p',
+              { className: result.ok ? 'pp-result' : 'pp-result pp-problem' },
+              result.ok ? result.text : plainProblem(result.problem),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'pp-actions' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: spec.danger === true ? 'pp-btn pp-btn-danger' : 'pp-btn pp-btn-primary',
+              disabled: disabled,
+              onClick: view.onConfirm,
+            },
+            busy ? '提交中…' : result && result.ok ? '已提交' : spec.confirmLabel,
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'pp-btn', disabled: busy, onClick: view.onCancel },
+            result && result.ok ? '关闭' : '取消',
+          ),
+        ),
+      )
+    }
+
+    function DetailExtras(props) {
+      const detail = props.detail || {}
+      const [open, setOpen] = React.useState(null)
+      const [reason, setReason] = React.useState('')
+      const [picked, setPicked] = React.useState([])
+
+      const actions = moreActions()
+      const pending = pendingCriteriaIds(detail)
+      const current =
+        actions.filter(function (action) {
+          return action.action === open
+        })[0] || null
+      const result = current ? moreResultOf(props.result, current.action) : null
+      const busy = props.busy === true
+
+      // 换项目时把确认块收起来：不给「A 的确认块对着 B 提交」留机会。
+      const projectKey = detail.slug || ''
+      React.useEffect(
+        function () {
+          setOpen(null)
+          setReason('')
+          setPicked([])
+        },
+        [projectKey],
+      )
+
+      function start(action) {
+        setOpen(action)
+        setReason('')
+        setPicked([])
+      }
+
+      function stop() {
+        setOpen(null)
+        setReason('')
+        setPicked([])
+      }
+
+      function toggle(id) {
+        setPicked(function (list) {
+          return list.indexOf(id) >= 0
+            ? list.filter(function (item) {
+                return item !== id
+              })
+            : list.concat(id)
+        })
+      }
+
+      function confirm() {
+        if (!current) return
+        // 只有「单独批准检查」才带勾选名单：别的动作不往请求里塞一个空数组。
+        const extra = { reason: reason.trim() }
+        if (current.needsIds === true) extra.ids = picked.slice()
+        props.submit({ action: current.action }, 'more:' + current.action, extra)
+      }
+
+      function confirmBlock(spec) {
+        return moreConfirmView({
+          spec: spec,
+          detail: detail,
+          pending: pending,
+          reason: reason,
+          picked: picked,
+          busy: busy,
+          result: result,
+          onToggle: toggle,
+          onReason: setReason,
+          onConfirm: confirm,
+          onCancel: stop,
+        })
+      }
+
+      return h(
+        'div',
+        { className: 'pp-more' },
+        h('h2', { className: 'pp-section' }, '更多操作'),
+        h(
+          'p',
+          { className: 'pp-meta' },
+          '这些事也能在对话里用 /manager 命令做（按钮上悬停能看到是哪条命令）。危险的动作会先问你一次；出错时先显示插件原话，再补一句人话解释。',
+        ),
+        h(
+          'div',
+          { className: 'pp-more-list' },
+          actions.map(function (spec) {
+            return h(
+              'button',
+              {
+                key: spec.action,
+                type: 'button',
+                className: spec.danger === true ? 'pp-btn pp-btn-danger' : 'pp-btn',
+                title: '对应命令：/manager ' + spec.command,
+                'aria-expanded': spec.action === open,
+                onClick: function () {
+                  start(spec.action)
+                },
+              },
+              spec.label,
+            )
+          }),
+        ),
+        current ? confirmBlock(current) : null,
+      )
+    }
+
+    /** 自检的正文：宿主给的报告原样显示；读不出来就说清是哪一步。 */
+    function doctorText(payload) {
+      if (!payload) return ''
+      if (payload.ok === true && typeof payload.text === 'string') return payload.text
+      return plainProblem(payload.problem) || '自检读不出来'
+    }
+
+    function DoctorDrawer(props) {
+      const state = props.state || { status: 'loading' }
+      const loading = state.status === 'loading' || state.status === 'idle'
+      const body =
+        state.status === 'ready'
+          ? h('pre', { className: 'pp-doctor' }, doctorText(state.payload))
+          : state.status === 'error'
+            ? h('p', { className: 'pp-problem' }, '自检没跑起来：' + plainProblem(state.problem))
+            : h('p', { className: 'pp-quiet' }, '正在跑自检…')
+
+      return h(
+        'div',
+        { className: 'pp-drawer', role: 'dialog', 'aria-label': '自检' },
+        h(
+          'div',
+          { className: 'pp-drawer-head' },
+          h('h2', { className: 'pp-section', style: { margin: 0 } }, '自检'),
+          h(
+            'div',
+            { className: 'pp-actions', style: { marginTop: 0 } },
+            h(
+              'button',
+              { type: 'button', className: 'pp-btn', disabled: loading, onClick: props.onRefresh },
+              '重新自检',
+            ),
+            h('button', { type: 'button', className: 'pp-btn', onClick: props.onClose }, '关闭'),
+          ),
+        ),
+        h(
+          'p',
+          { className: 'pp-meta' },
+          '这一页只看不改，也不用先在对话里跑过 /manager。看到的内容和 /manager doctor 一样：插件版本、哪些功能能用、git 状态、装了哪些技能、当前设置。',
+        ),
+        body,
+      )
+    }
+
     function renderCriteria(criteria, retiredCriteria) {
-      if (criteria.length === 0) return h('p', { className: 'pp-quiet' }, '还没有验收标准。')
+      if (criteria.length === 0) return h('p', { className: 'pp-quiet' }, '还没有说好「怎样算做完」。')
       return h(
         'div',
         null,
-        h('h2', { className: 'pp-section' }, '验收标准'),
+        h('h2', { className: 'pp-section' }, '怎样算做完'),
+        h(
+          'p',
+          { className: 'pp-meta', style: { marginBottom: 8 } },
+          '你们说好的条件，一条一条列在下面（插件里管它叫「验收标准」）。',
+        ),
         criteria.map(function (item) {
           const covering = item.covering.length > 0 ? item.covering.join('、') : '无'
           return h(
@@ -454,15 +824,19 @@ window.__ModuleLoader__.load({
               h('span', { className: 'pp-name' }, item.id),
               h('span', { className: 'pp-meta' }, item.text),
             ),
-            h('div', { className: 'pp-meta', style: { marginTop: 4 } }, '检查：' + item.check + ' · 覆盖：' + covering),
+            h(
+              'div',
+              { className: 'pp-meta', style: { marginTop: 4 } },
+              '怎么核对：' + item.check + ' · 由哪块活来保证：' + covering,
+            ),
             item.pendingApproval
-              ? h('div', { className: 'pp-problem' }, '这条的检查改过，还没被批准：派分与验收都会被挡住。')
+              ? h('div', { className: 'pp-problem' }, '这条的核对方法刚改过，还没批准：现在活交不出去，也验不了。在下面「更多操作」里点「只批准某条的核对方法」批一下就行。')
               : null,
           )
         }),
         retiredCriteria.length > 0
           ? h('p', { className: 'pp-quiet', style: { marginTop: 8 } },
-              '已退役的编号（不再使用，也不会被复用）：' + retiredCriteria.join('、'))
+              '不再使用的旧编号（不会被重新用上）：' + retiredCriteria.join('、'))
           : null,
       )
     }
@@ -472,7 +846,8 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         null,
-        h('h2', { className: 'pp-section' }, '部分'),
+        h('h2', { className: 'pp-section' }, '分成哪几块活'),
+        h('p', { className: 'pp-meta', style: { marginBottom: 8 } }, '每一块活交给一个子对话去做。'),
         parts.map(function (part) {
           const dependsOn = part.dependsOn.length > 0 ? part.dependsOn.join('、') : '无'
           return h(
@@ -489,15 +864,15 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'pp-meta', style: { marginTop: 4 } },
-              '证据 ' + part.evidence + ' · 依赖 ' + dependsOn + ' · 文件 ' + (part.files.join('、') || '无'),
+              '要交的证据：' + part.evidence + ' · 先做：' + dependsOn + ' · 会动这些文件：' + (part.files.join('、') || '无'),
             ),
             part.strayUnchecked
-              ? h('div', { className: 'pp-warn' }, '越界：没查成（不是 git 仓库，或 git 跑不起来）')
+              ? h('div', { className: 'pp-warn' }, '没法查有没有动计划外的文件（不是 git 仓库，或 git 跑不起来）')
               : part.stray.length > 0
                 ? h(
                     'div',
                     { className: 'pp-warn' },
-                    '越界改动：' + part.stray.join('、') + (part.strayUnreliable ? '（并行期间不可靠，仅供参考）' : ''),
+                    '动了计划外的文件：' + part.stray.join('、') + (part.strayUnreliable ? '（同时有几块活在跑时归属不可靠，仅供参考）' : ''),
                   )
                 : null,
             reviewLines(part.review),
@@ -510,7 +885,7 @@ window.__ModuleLoader__.load({
       // 空也要留着：区块整个消失，会让人以为「没有审批」和「面板没读」是一回事。
       const body =
         approvals.length === 0
-          ? h('p', { className: 'pp-quiet' }, '还没有审批记录。')
+          ? h('p', { className: 'pp-quiet' }, '还没有批准或打回的记录。')
           : h(
               'div',
               { style: { marginTop: 8 } },
@@ -526,23 +901,23 @@ window.__ModuleLoader__.load({
       return h(
         'details',
         { style: { marginTop: 20 } },
-        h('summary', { className: 'pp-section', style: { margin: 0 } }, '审批历史（' + approvals.length + '）'),
+        h('summary', { className: 'pp-section', style: { margin: 0 } }, '谁批准过、打回过（' + approvals.length + '）'),
         body,
       )
     }
 
     function renderAcceptance(stage) {
       const lines = {
-        none: '还没到收尾验收：全部部分通过之后才是这一步。',
-        'needs-run': '所有部分都验收通过了，但项目还没交付 —— 现在真的跑一遍验收标准（用 manager_accept 记录结果）。',
-        'pending-confirmation': '跑过了，结果在等你确认。',
+        none: '还没到最后这一步：所有活都验过之后才轮到它。',
+        'needs-run': '所有活都验过了，但项目还没算交付 —— 现在把「怎样算做完」整体真的跑一遍（让模型用 manager_accept 记下结果）。',
+        'pending-confirmation': '整体跑完了，结果在等你点头。',
         returned: '上一轮被打回了' + (stage.reason ? '：' + stage.reason : '。'),
         done: '已确认 —— 项目完成。',
       }
       return h(
         'div',
         { style: { marginTop: 20 } },
-        h('h2', { className: 'pp-section' }, '收尾验收'),
+        h('h2', { className: 'pp-section' }, '最后整体再验一遍'),
         h(
           'div',
           { className: 'pp-card' },
@@ -560,7 +935,7 @@ window.__ModuleLoader__.load({
         'div',
         { style: { marginBottom: 12 } },
         keys.map(function (key) {
-          return h('p', { key: key, className: 'pp-problem' }, problems[key])
+          return h('p', { key: key, className: 'pp-problem' }, plainProblem(problems[key]))
         }),
       )
     }
@@ -587,11 +962,11 @@ window.__ModuleLoader__.load({
 
     /** 四种裁决的文案。判定不在浏览器里：宿主算好 decision，这里只翻成话。 */
     const GATE_COPY = {
-      'approve-plan': { title: '等你批准计划', yesLabel: '同意，开始执行', noLabel: '打回' },
-      unblock: { title: '有部分卡住了', yesLabel: '已处理，继续', noLabel: null },
-      'confirm-part': { title: '等你确认', yesLabel: '确认完成', noLabel: '打回' },
+      'approve-plan': { title: '这份计划等你点头', yesLabel: '同意，开始执行', noLabel: '打回' },
+      unblock: { title: '有活卡住了', yesLabel: '已处理，继续', noLabel: null },
+      'confirm-part': { title: '这块活等你确认', yesLabel: '确认完成', noLabel: '打回' },
       'confirm-acceptance': {
-        title: '等你确认收尾验收',
+        title: '最后整体再验一遍，等你点头',
         yesLabel: '确认，项目完成',
         noLabel: '打回',
       },
@@ -600,20 +975,20 @@ window.__ModuleLoader__.load({
     function gateText(decision) {
       if (decision.kind === 'approve-plan') {
         return (
-          '这份计划包含 ' + decision.partsCount + ' 个部分，覆盖 ' + decision.criteriaCount +
-          ' 条验收标准。批准之后就会开始派分；打回需要写理由。'
+          '这份计划把活分成 ' + decision.partsCount + ' 块，一共要满足 ' + decision.criteriaCount +
+          ' 条「怎样算做完」。点头之后就开始把活交给子对话去做；打回要写理由。'
         )
       }
       if (decision.kind === 'unblock') {
         const many = (decision.candidates || []).length > 1
         return many
-          ? '这些部分卡住了，派分会一直停着。处理完一个点一个「已处理」，并写一句怎么处理的。'
-          : '这个部分卡住了，派分会一直停着。处理完点「已处理」，并写一句怎么处理的。'
+          ? '这些活卡住了，一直交不出去。处理完一个点一个「已处理」，写一句怎么处理的就行。'
+          : '这块活卡住了，一直交不出去。处理完点「已处理」，写一句怎么处理的就行。'
       }
       if (decision.kind === 'confirm-part') {
-        return decision.summary || '这个部分已产出材料，等你亲眼确认。'
+        return decision.summary || '这块活做完了，材料摊在上面，等你亲眼看一眼。'
       }
-      return decision.summary || '收尾验收跑过了，等你点头。'
+      return decision.summary || '最后整体那一遍跑完了，等你点头。'
     }
 
     /** 当前该出现的裁决：宿主算好，这里只翻成一张卡。 */
@@ -636,7 +1011,7 @@ window.__ModuleLoader__.load({
           key: key,
           title: '等你处理',
           text:
-            '宿主说有一件事等你裁决，但这一版面板不认识「' + decision.kind +
+            '插件说有一件事等你拿主意，但这一版面板不认识「' + decision.kind +
             '」：升级插件后再看，或者直接问模型。',
           evidence: [],
           only: true,
@@ -645,7 +1020,7 @@ window.__ModuleLoader__.load({
 
       const title =
         decision.kind === 'confirm-part'
-          ? '等你确认：' + decision.partId + '「' + decision.title + '」'
+          ? '这块活等你确认：' + decision.partId + '「' + decision.title + '」'
           : copy.title
 
       return {
@@ -815,13 +1190,14 @@ window.__ModuleLoader__.load({
           ? h(
               'p',
               { className: result.ok ? 'pp-result' : 'pp-result pp-problem' },
-              result.ok ? result.text : result.problem,
+              result.ok ? result.text : plainProblem(result.problem),
             )
           : null,
       )
     }
 
-    function renderDetail(detail, gate) {
+    function renderDetail(detail, gate, extras) {
+      const more = extras || {}
       return h(
         'div',
         { className: 'pp-detail' },
@@ -843,6 +1219,12 @@ window.__ModuleLoader__.load({
         renderParts(detail.parts),
         renderApprovals(detail.approvals),
         renderAcceptance(detail.acceptanceStage),
+        h(DetailExtras, {
+          detail: detail,
+          submit: more.submit,
+          busy: more.busy,
+          result: more.result,
+        }),
       )
     }
 
@@ -961,6 +1343,10 @@ window.__ModuleLoader__.load({
       const [gateReason, setGateReason] = React.useState('')
       const [gateBusy, setGateBusy] = React.useState(false)
       const [gateResult, setGateResult] = React.useState(null)
+      // 顶部「自检」抽屉：只读，打开时才去读一次宿主装配好的 doctor 报告。
+      const [doctorOpen, setDoctorOpen] = React.useState(false)
+      const [doctor, setDoctor] = React.useState({ status: 'idle' })
+      const [doctorTick, setDoctorTick] = React.useState(0)
 
       // 「这次提交是替哪个项目发的」：回来的结果只认当时那个项目。
       const selectionKey = chosen === null || selected === null ? '' : chosen + '\u0000' + selected
@@ -1072,6 +1458,32 @@ window.__ModuleLoader__.load({
         [chosen, selected, tick],
       )
 
+      // 自检：抽屉打开时读一次；换工作区或点「重新自检」时重读。
+      React.useEffect(
+        function () {
+          if (!doctorOpen) return undefined
+          if (chosen === null) {
+            setDoctor({ status: 'error', problem: '还没有选工作区' })
+            return undefined
+          }
+          let alive = true
+          setDoctor({ status: 'loading' })
+          requestJson(API + '/doctor?workspace=' + encodeURIComponent(chosen), {
+            headers: { accept: 'application/json' },
+          })
+            .then(function (payload) {
+              if (alive) setDoctor({ status: 'ready', payload: payload })
+            })
+            .catch(function (error) {
+              if (alive) setDoctor({ status: 'error', problem: messageOf(error) })
+            })
+          return function () {
+            alive = false
+          }
+        },
+        [doctorOpen, chosen, doctorTick],
+      )
+
       // 面板读到的最新结论不再直接写进提示点：一个项目的结论不等于整个工作区的
       // 结论（同一工作区里还有别的项目在等）。提示点只信宿主 /awaiting 的汇总。
 
@@ -1088,7 +1500,7 @@ window.__ModuleLoader__.load({
       )
 
       const submit = React.useCallback(
-        function (action, key) {
+        function (action, key, extra) {
           if (chosen === null || selected === null) return
           const target = selectionKey
           const token = ++submitToken.current
@@ -1098,6 +1510,9 @@ window.__ModuleLoader__.load({
           }
           setGateBusy(true)
           setGateResult(null)
+          // 裁决卡用 gateReason；「更多操作」用它自己表单里的理由。
+          const reason =
+            extra && typeof extra.reason === 'string' ? extra.reason : gateReason.trim()
 
           const controller = typeof AbortController === 'function' ? new AbortController() : null
           const timer = controller
@@ -1116,7 +1531,9 @@ window.__ModuleLoader__.load({
               // 动作名由宿主的裁决给出，浏览器不自己挑方法。
               gate: action && action.action,
               part: action && action.partId,
-              reason: gateReason.trim(),
+              reason: reason,
+              // 单独批准检查要指名哪几条：勾选结果原样交给宿主。
+              ids: extra && Array.isArray(extra.ids) ? extra.ids : undefined,
             }),
           })
             .then(function (payload) {
@@ -1169,6 +1586,9 @@ window.__ModuleLoader__.load({
         submit: submit,
       }
 
+      // 「更多操作」与裁决卡共用同一条写通道，只是回执按动作名分开。
+      const extras = { submit: submit, busy: gateBusy, result: gateResult }
+
       return h(
         'div',
         { className: 'pp-page' },
@@ -1180,7 +1600,7 @@ window.__ModuleLoader__.load({
             'div',
             null,
             h('h1', { className: 'pp-title' }, '项目面板'),
-            h('p', { className: 'pp-intro' }, '一次项目的状态都摊在这里。判定仍归插件，这里只如实显示。'),
+            h('p', { className: 'pp-intro' }, '项目做到哪一步、哪一步在等你，都摊在这里。检查由插件自己跑、结论由插件自己算 —— 这一页只如实显示。'),
           ),
           h(
             'div',
@@ -1201,10 +1621,37 @@ window.__ModuleLoader__.load({
                     },
                   }),
                 ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'pp-btn',
+                'aria-expanded': doctorOpen,
+                onClick: function () {
+                  setDoctorOpen(function (value) {
+                    return !value
+                  })
+                },
+              },
+              '自检',
+            ),
             h('button', { type: 'button', className: 'pp-btn', onClick: refreshNow }, '刷新'),
           ),
         ),
-        renderBody({ workspaces, current, projects, selected, setSelected, detail, gate, onRetry: refreshNow }),
+        doctorOpen
+          ? h(DoctorDrawer, {
+              state: doctor,
+              onRefresh: function () {
+                setDoctorTick(function (value) {
+                  return value + 1
+                })
+              },
+              onClose: function () {
+                setDoctorOpen(false)
+              },
+            })
+          : null,
+        renderBody({ workspaces, current, projects, selected, setSelected, detail, gate, extras, onRetry: refreshNow }),
       )
     }
 
@@ -1311,7 +1758,7 @@ window.__ModuleLoader__.load({
                     context.detail.stale
                       ? h('p', { className: 'pp-warn' }, '最近一次刷新失败，显示的是上一次读到的内容（可能已过期）')
                       : null,
-                    renderDetail(context.detail.payload, context.gate),
+                    renderDetail(context.detail.payload, context.gate, context.extras),
                   ),
       )
     }
@@ -1387,6 +1834,15 @@ window.__ModuleLoader__.load({
         scanPlan: scanPlan,
         anyWaiting: anyWaiting,
         awaitingByPath: awaitingByPath,
+        // 「更多操作」与「自检」抽屉：判定与文案的纯函数，外带两个可单独渲染的组件。
+        moreActions: moreActions,
+        pendingCriteriaIds: pendingCriteriaIds,
+        moreResultOf: moreResultOf,
+        moreConfirmView: moreConfirmView,
+        plainProblem: plainProblem,
+        doctorText: doctorText,
+        DetailExtras: DetailExtras,
+        DoctorDrawer: DoctorDrawer,
       }
     }
 

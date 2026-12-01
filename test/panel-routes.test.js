@@ -8,10 +8,12 @@ import {
   PANEL_PREFIX,
   createAwaitingApi,
   createDiagApi,
+  createDoctorApi,
   createGateHandler,
   createPanelApi,
   registerPanelRoutesOn,
 } from '../lib/panel-routes.js'
+import { doctorReportForWorkspace, registerPanelRoutes } from '../lib/host.js'
 import { createProjectState } from '../lib/project-state.js'
 import { createFsStore } from '../lib/store.js'
 import { judged } from './fixtures.js'
@@ -261,6 +263,27 @@ function fakeState(overrides = {}) {
         calls.push(['resolvePart', input])
         return overrides.resolvePart ?? { ok: true, part: { id: input?.part ?? 'P1' } }
       },
+      // 详情页「更多操作」的五个维护动作。
+      abandonProject: (input) => {
+        calls.push(['abandonProject', input])
+        return overrides.abandon ?? { ok: true }
+      },
+      reopenCriteria: (input) => {
+        calls.push(['reopenCriteria', input])
+        return overrides.criteria ?? { ok: true, count: 2 }
+      },
+      reopenContract: (input) => {
+        calls.push(['reopenContract', input])
+        return overrides.contract ?? { ok: true, count: 1 }
+      },
+      approveCriteria: (input) => {
+        calls.push(['approveCriteria', input])
+        return overrides.approveCriteria ?? { ok: true, ids: input?.ids ?? ['AC-1'] }
+      },
+      migrateProject: (input) => {
+        calls.push(['migrateProject', input])
+        return overrides.migrate ?? { ok: true, count: 2, backup: 'backup-v1', approved: false }
+      },
     }),
   })
   return { api, calls }
@@ -388,6 +411,204 @@ test('POST 到别的路径是 404，不是静默成功', async () => {
     body: { workspace: WORKSPACE, name: 'demo', gate: 'approvePlan' },
   })
   assert.equal(status, 404)
+})
+
+// ── 详情页「更多操作」：五个维护动作 ─────────────────────────
+
+test('五个维护动作走同一条裁决入口：理由与 AC 勾选原样交给状态机', async () => {
+  const { api, calls } = fakeState()
+
+  const abandon = await gate(api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'abandonProject', reason: '不做了' },
+  })
+  assert.equal(abandon.status, 200)
+  assert.equal(abandon.body.ok, true)
+  assert.match(abandon.body.text, /放弃/)
+
+  const criteria = await gate(api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'reopenCriteria' },
+  })
+  assert.equal(criteria.status, 200)
+  assert.match(criteria.body.text, /2 条/)
+
+  const contract = await gate(api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'reopenContract' },
+  })
+  assert.equal(contract.status, 200)
+  assert.match(contract.body.text, /1 个/)
+
+  const approve = await gate(api, {
+    body: {
+      workspace: WORKSPACE,
+      name: 'demo',
+      gate: 'approveCriteria',
+      ids: ['AC-1', ' AC-2 ', ''],
+    },
+  })
+  assert.equal(approve.status, 200)
+  assert.match(approve.body.text, /AC-1/)
+
+  const migrate = await gate(api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'migrateProject' },
+  })
+  assert.equal(migrate.status, 200)
+  assert.match(migrate.body.text, /备份/)
+
+  assert.deepEqual(
+    calls.map(([name]) => name),
+    ['abandonProject', 'reopenCriteria', 'reopenContract', 'approveCriteria', 'migrateProject'],
+  )
+  // 回执直接显示在面板上：和按钮一样用大白话，不堆行话（ADR-0009 第 6 条）。
+  for (const text of [abandon.body.text, criteria.body.text, contract.body.text, approve.body.text, migrate.body.text]) {
+    assert.doesNotMatch(text, /契约|指纹|验收标准|迁移|覆盖|派分|判断型/)
+  }
+  assert.equal(calls[0][1].by, 'user')
+  assert.equal(calls[0][1].reason, '不做了')
+  // 别的动作没有「勾选」这回事，就不往状态机塞一个空数组。
+  assert.ok(!('ids' in calls[1][1]))
+  // 勾选原样透传：只去空白，不替用户改名单。
+  assert.deepEqual(calls[3][1].ids, ['AC-1', 'AC-2'])
+})
+
+test('维护动作失败时把宿主原文交回去，不假装成功', async () => {
+  const { api } = fakeState({ abandon: { ok: false, problem: '放弃项目必须写理由' } })
+
+  const { status, body } = await gate(api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'abandonProject', reason: '  ' },
+  })
+
+  assert.equal(status, 200)
+  assert.equal(body.ok, false)
+  assert.equal(body.problem, '放弃项目必须写理由')
+})
+
+test('维护动作同样只接受同源请求', async () => {
+  const { api, calls } = fakeState()
+
+  const { status } = await gate(api, {
+    origin: 'http://evil.example',
+    host: '127.0.0.1:56695',
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'migrateProject' },
+  })
+
+  assert.equal(status, 403)
+  assert.deepEqual(calls, [])
+})
+
+// ── 自检（doctor）只读路由 ──────────────────────────────
+
+test('自检路由把装配好的报告回给面板，参数只收工作区绝对路径', async () => {
+  const seen = []
+  const api = createDoctorApi({
+    report: (workspace) => {
+      seen.push(workspace)
+      return 'manager 自检\n\nDSH 版本：0.3.0'
+    },
+  })
+
+  const { status, body } = await call(
+    api,
+    `${PANEL_PREFIX}/doctor?workspace=${encodeURIComponent(WORKSPACE)}`,
+  )
+  assert.equal(status, 200)
+  assert.equal(body.ok, true)
+  assert.match(body.text, /DSH 版本/)
+  assert.deepEqual(seen, [WORKSPACE])
+
+  const missing = await call(api, `${PANEL_PREFIX}/doctor`)
+  assert.equal(missing.status, 400)
+  assert.match(missing.body.problem, /workspace/)
+
+  const relative = await call(api, `${PANEL_PREFIX}/doctor?workspace=.%2Fsomewhere`)
+  assert.equal(relative.status, 400)
+  assert.match(relative.body.problem, /绝对路径/)
+
+  const posted = await call(api, `${PANEL_PREFIX}/doctor`, { method: 'POST' })
+  assert.equal(posted.status, 405)
+})
+
+test('自检跑不起来时交回原文；宿主没接上装配时明说，不假装成功', async () => {
+  const broken = createDoctorApi({
+    report: () => {
+      throw new Error('读不到技能目录')
+    },
+  })
+  const { status, body } = await call(
+    broken,
+    `${PANEL_PREFIX}/doctor?workspace=${encodeURIComponent(WORKSPACE)}`,
+  )
+  assert.equal(status, 200)
+  assert.equal(body.ok, false)
+  assert.match(body.problem, /读不到技能目录/)
+
+  const unwired = createDoctorApi()
+  const missing = await call(
+    unwired,
+    `${PANEL_PREFIX}/doctor?workspace=${encodeURIComponent(WORKSPACE)}`,
+  )
+  assert.equal(missing.status, 500)
+  assert.match(missing.body.problem, /自检装配/)
+})
+
+test('宿主侧注册：自检路由是匿名的只读路由，不需要会话武装', async () => {
+  const registered = []
+  const webServer = {
+    register: (route) => {
+      registered.push(route)
+      return () => {}
+    },
+  }
+  const ctx = {
+    get: (key) => (key === 'webServer' ? webServer : undefined),
+    effect: (fn) => fn(),
+  }
+
+  registerPanelRoutes(ctx, () => ({}), { doctorReport: (workspace) => `报告：${workspace}` })
+
+  assert.deepEqual(
+    registered.map((route) => route.path),
+    [
+      `${PANEL_PREFIX}/projects`,
+      `${PANEL_PREFIX}/project`,
+      `${PANEL_PREFIX}/awaiting`,
+      `${PANEL_PREFIX}/diag`,
+      `${PANEL_PREFIX}/doctor`,
+      `${PANEL_PREFIX}/gate`,
+    ],
+  )
+
+  const doctorRoute = registered.filter((route) => route.path === `${PANEL_PREFIX}/doctor`)[0]
+  assert.equal(doctorRoute.auth, 'anonymous')
+  // 直接按浏览器的方式调一次：这条路径里没有任何会话武装的检查。
+  const response = await doctorRoute.resource(
+    new Request(`http://local${PANEL_PREFIX}/doctor?workspace=${encodeURIComponent(WORKSPACE)}`),
+  )
+  const body = await response.json()
+  assert.equal(body.ok, true)
+  assert.equal(body.text, `报告：${WORKSPACE}`)
+})
+
+test('面板自检装配：显式工作区进去、报告正文出来，且不带会话武装那一行', async () => {
+  const { dir, cleanup } = temp()
+  try {
+    const ctx = {
+      get: (key) => (key === 'skills' ? { list: async () => [] } : undefined),
+    }
+
+    const text = await doctorReportForWorkspace(ctx, dir, {
+      snapshotMode: 'files',
+      evidenceTypes: ['test'],
+    })
+
+    assert.match(text, /manager 自检/)
+    assert.ok(text.includes(`工作区：${dir}`), '报告里要写清读的是哪个工作区')
+    assert.match(text, /snapshot=files/)
+    assert.match(text, /evidenceTypes=test/)
+    // 面板不是会话：报告里不该出现 /manager doctor 才有的那一行。
+    assert.doesNotMatch(text, /会话武装/)
+  } finally {
+    cleanup()
+  }
 })
 
 /** 裁决的 HTTP 壳：resource 路由只服务 GET/HEAD，写必须自己拥有请求生命周期。 */

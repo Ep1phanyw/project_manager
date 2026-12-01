@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
+import { REVIEW } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -20,7 +21,7 @@ function legacyProject() {
     store,
     now: () => Date.parse(AT),
     runCommand: () => ({ code: 0, output: 'ok' }),
-    runChild: async () => ({ ok: true, report: { status: 'done', summary: '做完了', evidence: ['test：ok'] } }),
+    runChild: async () => ({ ok: true, report: { status: 'done', summary: '做完了', evidence: ['test：ok'], review: REVIEW } }),
   })
   return { store, state }
 }
@@ -99,7 +100,7 @@ test('没批准过的旧项目，迁移之后仍然要批准', () => {
     store,
     now: () => Date.parse(AT),
     runCommand: () => ({ code: 0, output: 'ok' }),
-    runChild: async () => ({ ok: true, report: { status: 'done', summary: '做完了', evidence: ['test：ok'] } }),
+    runChild: async () => ({ ok: true, report: { status: 'done', summary: '做完了', evidence: ['test：ok'], review: REVIEW } }),
   })
 
   assert.equal(state.migrateProject({ by: 'user' }).ok, true)
@@ -137,7 +138,7 @@ test('迁移不丢历史记录，也不丢退役的编号', () => {
     store,
     now: () => Date.parse(AT),
     runCommand: () => ({ code: 0, output: 'ok' }),
-    runChild: async () => ({ ok: true, report: { status: 'done', summary: '做完了', evidence: ['test：ok'] } }),
+    runChild: async () => ({ ok: true, report: { status: 'done', summary: '做完了', evidence: ['test：ok'], review: REVIEW } }),
   })
 
   assert.equal(state.migrateProject({ by: 'user' }).ok, true)

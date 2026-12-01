@@ -146,4 +146,15 @@ The user may run unblocked tickets in parallel, so expect other sessions to be e
 
 ## Asking the user
 
-Every interview round prefers the `ask_user_question` tool: one call carrying the whole round's questions (aim for 3–6), the recommended option first and labelled "推荐", custom answers allowed. If the tool is not available in this environment, say so ("这个环境没有选择框") and list the same questions as a numbered list with one recommended answer each, then wait for the user to answer. The full question protocol is part of the project_manager flow and is repeated in the other flow skills; this step follows it.
+Every interview round is **one `ask_user_question` call**, not one question at a time: put the round's 3–6 questions in a single call, then stop and wait for the answers before opening the next round.
+
+- **Options**: 2–4 options per question plus a custom answer. The recommended option goes first and its label starts with "推荐".
+- **Multi-select** only where several answers can coexist ("which of these are in scope?"); a single-choice decision stays single-choice.
+- **Open design questions** — most grilling rounds: if you can name two or more plausible directions, make them the options (recommended first) plus a custom answer; if you cannot name one, ask it free-form — lean with one or two options, state the recommendation in the question stem, and let the user write. Never cut an open decision down to closed options just to fill the box; the box saves typing, it does not think for the user.
+- **Acceptance criteria are a question round too**, in manager_start: first ask which outcomes count as done (multi-select plus custom), then ask each criterion how it will be checked — run a command (offer one) / check an artifact (offer the path) / only the user can judge it by eye. A criterion that can only be judged by eye is stated that way in the options; never give it a fake check.
+- **One thing per question**: do not repeat a question inside a round, and do not ask two decisions in one option set.
+- **Facts are not questions**: anything you can settle by reading or by deciding yourself is stated, not put to a vote.
+- The same protocol covers every later user input in the flow, not just interviews — the ways forward when a part is blocked (unblock and re-dispatch / change the acceptance criterion / switch approach / custom) are a question round too. The project panel's buttons and forms are the same kind of choice box: once the user has clicked there, do not ask again in the conversation.
+- **Child conversations never ask the user directly**: they report `needs-user-verification` or `blocked` with material, and the main conversation turns that material into a question round.
+
+When the tool is not available in this environment, say "这个环境没有选择框" and write the round as a numbered list with one recommended answer per item, then wait for the user to answer item by item. Do not report blocked, and do not silently skip the round.

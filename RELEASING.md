@@ -60,7 +60,7 @@ npm 发布**不是收录前提**，但发布后市场能显示下载量、安装
 
 ```
 node scripts/check.js     # 32 个模块都能加载
-node test/run.js          # 476 条用例
+node test/run.js          # 549 条用例
 node scripts/pack-check.js # 打包清单自检
 ```
 
@@ -76,7 +76,18 @@ npm pack --dry-run
 
 ## 3. 版本
 
-当前 `0.4.0`（项目面板：GUI 里看状态 + 四处用户裁决；npm 仍从未发布）。`0.x` 阶段：行为变化跳 minor，修 bug 跳 patch，不承诺兼容。
+当前 `0.5.0`。0.4.0 → 0.5.0 是行为变化（0.x 阶段：行为变化跳 minor，修 bug 跳 patch，不承诺兼容）。
+
+**0.5.0 发布说明**（按这次改动的顺序；同一份正文存在 `.scratch/release-notes-0.5.0.md`，`.scratch/` 不入库，是给 GitHub Release 用的稿件）：
+
+- **流程换轨**：建项目第一步从对话式访谈换成 wayfinder —— 把「要往哪走」画成 `.scratch/<名字>/map.md` 加一串决定工单 `.scratch/<名字>/decisions/NN-*.md`，一次会话解一张，解到「够 to-spec 写出 spec」为止，再交给 to-spec → to-tickets。随包的 `grill-with-docs` 退役（正文与两条注册都删掉）。
+- **两个审查技能随包**：`improve-codebase-architecture` 与 `code-review` 随包分发、只给用户手动调用（别名 `project-manager-architecture` / `project-manager-review`），不进建项目流程；子对话的审查要点（架构扫描、两轴自审、12 条坏味道、固定点）内联进每份派分提示词。
+- **会话武装**：插件只认 `/manager` —— 任何一次 `/manager` 调用都武装本会话；没武装的会话里七个 `manager_*` 工具一律被拒，并提示先在本会话运行 `/manager`。武装按会话记、只在插件进程内，新会话与 DSH 重启要重新跑；面板与侧栏圆点不受限。`/manager` 输出「本会话已武装」，`doctor` 报技能分类（流程 / 独立）与武装状态。
+- **审查协议**：子对话报「完成」必须交三段审查（架构 / 标准 / 规格），每条带文件位置；缺段或位置写不清判「回报不合规」、可以重试。审查落进 `parts.md` 的 `### 审查`，只记录、不参与验收判定；重试轮会带上上一轮审查。
+- **地图感知**：`/manager` 认得出工作区里画了一半的地图 —— 一张就进「接着解」短引导，多张按最后改动时间列出来让用户用 `/manager <项目名>` 指定；插件不读 `decisions/`、不报进度，面板也不显示地图。
+- **面板全覆盖**：详情页「更多操作」收下放弃项目、重开验收标准、重新钉契约、单独批准某条检查、迁移旧格式五个写动作，顶部加只读「自检」抽屉；13 个 `/manager` 关键字全留作兜底；面板文案改成大白话（行话出现就紧跟一句人话解释）。新决定记在 ADR-0009。
+- **提问协议**：所有要用户输入的场合都走 `ask_user_question`（一轮 3–6 题、推荐项排第一并标「推荐」、允许自定义）；验收标准先问「哪些算做完」再逐条问「怎么核对」；没有选择框的环境退回编号问题清单，不报阻塞。
+- **兼容性**：`格式：2` 不升；`### 审查` 是可选小节，旧记录照读成三轴空、不回填；旧项目重新派分时按新协议走；没有新增迁移路径。
 
 ## 4. CI
 
@@ -91,7 +102,7 @@ npm publish --access public
 
 发布之后**不要相信 `+ name@version` 那行**：
 
-1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.4.0），`dist.tarball` 能下载。
+1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.5.0），`dist.tarball` 能下载。
 2. 在干净 profile 里真装一遍：`dsh plugin --profile test add dsh-project-manager-plugin`。
 3. 新包名可能先留一个 `0.0.0-stage` 占位壳；国内镜像还可能把旧壳当 `latest`（`registry.npmmirror.com`），必要时让它重新抓取：`curl -X PUT https://registry.npmmirror.com/dsh-project-manager-plugin/sync`。
 

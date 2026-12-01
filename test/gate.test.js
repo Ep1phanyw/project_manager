@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { world } from './world.js'
+import { REVIEW, world } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -27,7 +27,7 @@ const CONTRACT_EDITED = '0f1e2d3c4b5a6978'
 
 const DONE = {
   ok: true,
-  report: { status: 'done', summary: '做完了', evidence: ['test：check 通过'] },
+  report: { status: 'done', summary: '做完了', evidence: ['test：check 通过'], review: REVIEW },
 }
 
 const ONE_PART = [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }]

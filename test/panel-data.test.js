@@ -169,6 +169,18 @@ test('待批准检查的标准会被标出来，而不是当成已批准', () =>
 
 // ── 审查：最近一条记录的三段 ────────────────────────────────
 
+test('详情带上「更多操作」要用的两个字段：每条检查是否待批准、项目是否旧格式', () => {
+  const { project } = approvedProject()
+
+  const detail = projectDetail({ ...project, pendingCriteria: ['AC-1'], legacy: true })
+
+  assert.deepEqual(
+    detail.criteria.map((item) => [item.id, item.pendingApproval]),
+    [['AC-1', true]],
+  )
+  assert.equal(detail.project.legacy, true)
+})
+
 test('部分详情带上最近一条记录的三段审查', async () => {
   const { state } = approvedProject({
     status: 'done',

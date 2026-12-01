@@ -5,7 +5,7 @@ import { formatStatus } from '../lib/format.js'
 import { parseRecords, renderRecords } from '../lib/records.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { approved, failingStore, until } from './world.js'
+import { REVIEW, approved, failingStore, until } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -15,7 +15,7 @@ const PLAN = [
   { title: '写文档', files: ['docs/a.md'], evidence: 'artifact', covers: ['AC-1'] },
 ]
 
-const DONE = { status: 'done', summary: '做完了', evidence: ['test：全绿'] }
+const DONE = { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW }
 
 function setup({
   store = memoryStore(),

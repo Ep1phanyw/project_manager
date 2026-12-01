@@ -15,9 +15,21 @@ import { memoryStore } from './memory-store.js'
 
 export const AT = '2026-11-23T06:00:00.000Z'
 
+/**
+ * 报「完成」时必须附带的三段审查（架构 / 标准 / 规格），每条带文件位置。
+ *
+ * 它只是测试用的样板：协议要求每条都有文件路径或「文件:行」，所以这里也照规矩写。
+ * 想测不合规的回报，就显式覆盖 review：`{ ...REPORTS.done, review: {} }`。
+ */
+export const REVIEW = {
+  architecture: ['本部分的文件集没有需要加深的边界；文件集之外的机会没动手（lib/project-state.js）'],
+  standards: ['照仓库既有约定写；没有命中坏味道清单（CONTRIBUTING.md）'],
+  spec: ['对照部分标题与覆盖的验收标准，缺的补上、没有多做（test/world.js）'],
+}
+
 /** 子对话的三种常见回报。 */
 export const REPORTS = {
-  done: { status: 'done', summary: '做完了', evidence: ['test：全绿'] },
+  done: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
   pending: { status: 'needs-user-verification', summary: '看眼界面', evidence: ['docs/a.png'] },
   blocked: {
     status: 'blocked',

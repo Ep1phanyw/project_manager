@@ -14,6 +14,8 @@ import {
   childRunner,
   createSessionArming,
   doctorReport,
+  doctorReportForWorkspace,
+  headCommit,
   originChecker,
   readWorkspaceFile,
   registerFlowSkills,
@@ -60,11 +62,15 @@ export function apply(ctx, config) {
   const arming = createSessionArming()
 
   registerFlowSkills(ctx)
-  registerPanelRoutes(ctx, stateAt)
 
   /** 自检要把当前配置带进去，所以在这里把配置绑上，装配本身在 lib/host.js。 */
   const reportDoctor = (ctxRef, agent) =>
     doctorReport(ctxRef, agent, { snapshotMode, evidenceTypes, arming })
+  // 面板的「自检」抽屉读同一个装配，但按显式工作区跑：不碰会话，也不碰武装。
+  const reportPanelDoctor = (workspace) =>
+    doctorReportForWorkspace(ctx, workspace, { snapshotMode, evidenceTypes })
+
+  registerPanelRoutes(ctx, stateAt, { doctorReport: reportPanelDoctor })
 
   /** 每次调用都按它所在会话的工作区解析状态目录，状态天然跟随会话。 */
   async function stateFor(agent) {
@@ -92,6 +98,8 @@ export function apply(ctx, config) {
       strayCheck: (part, { baseline } = {}) => strayChanges(workspace, part.files, { baseline }),
       // 派分时先拍一张「已经脏了」的快照，越界才只报这一部分造成的改动。
       dirtyPaths: () => changedSinceHead(workspace)?.map((change) => change.path) ?? null,
+      // 派分前的 HEAD 是子对话审查的固定点：拿它对照自己的改动（拿不到就是 null）。
+      headCommit: () => headCommit(workspace),
       // 项目级整体检查与逐条检查跑的是同一条受控通道。
       runVerify: runInWorkspace,
       runCommand: runInWorkspace,
