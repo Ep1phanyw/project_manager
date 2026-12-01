@@ -16,13 +16,18 @@ import { memoryStore } from './memory-store.js'
 export const AT = '2026-11-23T06:00:00.000Z'
 
 /**
- * 报「完成」时必须附带的三段审查（架构 / 标准 / 规格），每条带文件位置。
+ * 报「完成」时必须附带的三段审查（架构 / 标准 / 规格），每条带文件位置；
+ * 架构轴还要各有一条以「接口：」「接口变化：」开头的条目（接口先讲清）。
  *
  * 它只是测试用的样板：协议要求每条都有文件路径或「文件:行」，所以这里也照规矩写。
  * 想测不合规的回报，就显式覆盖 review：`{ ...REPORTS.done, review: {} }`。
  */
 export const REVIEW = {
-  architecture: ['本部分的文件集没有需要加深的边界；文件集之外的机会没动手（lib/project-state.js）'],
+  architecture: [
+    '接口：本部分没有新增对外调用形状，仍由既有入口进入；入参 / 返回 / 错误照旧（lib/project-state.js:1551）',
+    '接口变化：没变 —— 没有动模块边界，也没有换调用顺序（lib/project-state.js:1551）',
+    '本部分的文件集没有需要加深的边界；文件集之外的机会没动手（lib/project-state.js）',
+  ],
   standards: ['照仓库既有约定写；没有命中坏味道清单（CONTRIBUTING.md）'],
   spec: ['对照部分标题与覆盖的验收标准，缺的补上、没有多做（test/world.js）'],
 }
