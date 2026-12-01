@@ -15,6 +15,11 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const PANEL_ID = 'project-panel'
+    /** 面板标题、会话头入口按钮与抽屉标题共用同一份名字。 */
+    const PANEL_TITLE = '项目面板'
+    /** 两个入口各自的注册 id：两个槽位都按 id 认条目，撞了会互相顶掉。 */
+    const HEADER_ENTRY_ID = PANEL_ID + '-header'
+    const DRAWER_ENTRY_ID = PANEL_ID + '-drawer'
     const NS = 'projectPanel'
     const API = '/manager-panel'
     const POLL_MS = 2000
@@ -24,14 +29,9 @@ window.__ModuleLoader__.load({
     const WORKSPACE_POLL_MS = 5000
 
     const CSS = `
-      .pp-page{height:100%;display:flex;flex-direction:column;box-sizing:border-box;padding:18px 32px 0;
-        color:var(--dsw-alias-label-primary,inherit);font:inherit}
-      /* 顶部这一条固定在页面上方：下面内容自己滚，标题与按钮不会跟着滚走。 */
-      .pp-head{flex:0 0 auto;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;
-        padding-bottom:12px;
-        border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
-      .pp-title{margin:0;font-size:18px;font-weight:600;line-height:1.4}
-      .pp-intro{margin:6px 0 0;font-size:13px;line-height:1.6;max-width:56em;
+      /* 抽屉里的控制区：标题由抽屉自己画，这里只放工作区 / 自检 / 刷新，不加分隔线。 */
+      .pp-head{flex:0 0 auto;display:flex;align-items:center;gap:16px;padding:14px 0 12px}
+      .pp-intro{margin:2px 0 0;font-size:12px;line-height:1.6;
         color:var(--dsw-alias-label-secondary,inherit)}
       .pp-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0}
       .pp-scroll{flex:1;min-height:0;overflow-y:auto;padding:16px 0 40px}
@@ -80,7 +80,9 @@ window.__ModuleLoader__.load({
       .pp-row-text{flex:1;min-width:0}
       .pp-row-badge{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;font-size:11px;
         white-space:nowrap;color:var(--dsw-alias-state-warn-primary,#b45309)}
-      .pp-row-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor}
+      /* 提示点共用一套几何：列表行与工作区下拉上的点长得一样。 */
+      .pp-row-dot,.pp-ws-dot{display:inline-block;width:6px;height:6px;border-radius:50%}
+      .pp-row-dot{background:currentColor}
       .pp-row:hover{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 40%,transparent) !important}
       .pp-row.is-active{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 70%,transparent) !important;
         background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 7%,var(--dsw-alias-bg-layer-1,transparent))}
@@ -117,13 +119,13 @@ window.__ModuleLoader__.load({
         border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 55%,transparent) !important}
       .pp-reason:focus{outline:none;border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 55%,transparent) !important}
       .pp-result{margin-top:8px;font-size:12px;line-height:1.6}
-      .pp-ws-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-left:auto;
-        flex:0 0 auto;vertical-align:middle;background:var(--dsw-alias-state-warn-primary,#d97706)}
+      .pp-ws-dot{margin-left:auto;flex:0 0 auto;vertical-align:middle;
+        background:var(--dsw-alias-state-warn-primary,#d97706)}
       .pp-candidates{display:flex;flex-direction:column;gap:8px;margin-top:10px}
       .pp-candidates .pp-line{align-items:center;justify-content:space-between;gap:8px;
         padding:6px 0;border-top:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
       .pp-candidates .pp-line:first-child{padding-top:0;border-top:none}
-      .pp-page details > summary{cursor:pointer}
+      .pp-embed details > summary{cursor:pointer}
       .pp-more{margin-top:20px}
       .pp-more-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
       .pp-confirm{margin-top:10px;padding:10px 12px;border-radius:10px;
@@ -132,7 +134,9 @@ window.__ModuleLoader__.load({
       .pp-check{display:flex;align-items:baseline;gap:6px;margin-top:6px;font-size:12px;cursor:pointer;
         color:var(--dsw-alias-label-primary,inherit)}
       .pp-check input{margin:0;cursor:pointer}
-      .pp-drawer{position:fixed;top:0;right:0;bottom:0;z-index:80;width:min(620px,100%);box-sizing:border-box;
+      /* 面板里的「自检」抽屉（只读报告，0.5.0 就有）；不是 0.7.0 的右侧项目抽屉。
+         同样从窗口标题栏下面开始，别让它的标题钻到原生按钮底下。 */
+      .pp-drawer{position:fixed;top:var(--dsh-frame-chrome-top,0px);right:0;bottom:0;z-index:80;width:min(620px,100%);box-sizing:border-box;
         overflow:auto;padding:22px 24px 32px;background:var(--dsw-alias-bg-overlay,#fff);
         border-left:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 55%,transparent);
         box-shadow:-12px 0 32px rgba(0,0,0,.18)}
@@ -143,6 +147,40 @@ window.__ModuleLoader__.load({
         font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
         background:var(--dsw-alias-bg-layer-2,transparent);
         border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
+      /* ── 0.7.0：会话头入口按钮 + 右侧覆盖式抽屉 ─────────────── */
+      /* 按钮：就是侧栏原来那个图标＋名字；透明底、无边框，只留很轻的 hover 底色。 */
+      .pp-header-btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:12px;cursor:pointer;
+        padding:4px 8px;border-radius:8px !important;border:none !important;background:transparent !important;
+        color:var(--dsw-alias-label-secondary,inherit)}
+      .pp-header-btn:hover{color:var(--dsw-alias-label-primary,inherit) !important;
+        background:color-mix(in srgb,var(--dsw-alias-label-primary,currentColor) 8%,transparent) !important}
+      .pp-header-btn.is-active{color:var(--dsw-alias-label-primary,inherit)}
+      .pp-header-btn:focus{outline:none}
+      .pp-header-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 55%,transparent);outline-offset:2px}
+      /* 整页浮层：portal 到 body，避开对话栏的层叠上下文；顶部从窗口标题栏下面开始，
+         不试图盖住右上角的原生窗口按钮（它们不在网页层里）。 */
+      .pp-overlay{position:fixed;top:var(--dsh-frame-chrome-top,0px);right:0;bottom:0;left:0;z-index:1000;
+        display:flex;justify-content:flex-end;pointer-events:none}
+      /* 点外面收起：遮罩是透明的，只负责接住点击，不画一层颜色。 */
+      .pp-overlay-scrim{position:absolute;inset:0;pointer-events:auto;background:transparent}
+      /* 抽屉自己排版：贴右边、满高、内部滚动；背景用页面底色，不加白底与左侧分隔线。 */
+      .pp-drawer-panel{position:relative;width:min(720px,92vw);height:100%;display:flex;flex-direction:column;
+        overflow:hidden;pointer-events:auto;background:var(--dsw-alias-bg-base,transparent);
+        box-shadow:-10px 0 30px rgba(0,0,0,.10);animation:pp-slide-in .18s ease-out}
+      @keyframes pp-slide-in{from{transform:translateX(100%)}to{transform:translateX(0)}}
+      @media (prefers-reduced-motion:reduce){.pp-drawer-panel{animation:none}}
+      /* 抽屉自己的标题行：只有标题、说明与关闭，不另画白底和分隔线。 */
+      .pp-panel-head{flex:0 0 auto;display:flex;align-items:flex-start;gap:12px;padding:16px 24px 8px}
+      .pp-panel-title{flex:1;min-width:0}
+      .pp-panel-head .pp-section{margin:0;font-size:15px;font-weight:600;
+        color:var(--dsw-alias-label-primary,inherit)}
+      .pp-panel-head .pp-warn{margin:2px 0 0;font-size:12px}
+      .pp-panel-body{flex:1;min-height:0;display:flex;overflow:hidden;padding:0 24px 0}
+      /* 抽屉里的面板只画内容：整页容器由抽屉顶替，标题条也不重复画。 */
+      .pp-embed{height:100%;min-height:0;width:100%;display:flex;flex-direction:column;box-sizing:border-box;
+        color:var(--dsw-alias-label-primary,inherit);font:inherit}
+      /* 窄窗口：抽屉里上下排，别让 240px 的列表把详情挤成一条缝。 */
+      @media (max-width:560px){.pp-embed .pp-body{flex-direction:column}.pp-embed .pp-list{width:100%}}
     `
 
     /**
@@ -178,22 +216,66 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function useWaiting() {
-      const [snapshot, setSnapshot] = React.useState({
-        any: waitingStore.any,
-        byPath: waitingStore.byPath,
-      })
+    /**
+     * 订阅一个模块级 store：状态放在模块层（两个入口注册在不同槽位、各自挂载，
+     * 只能用模块层串起来），组件只负责把最新快照画出来。`read` 现取现读，不缓存旧值。
+     */
+    function useStoreSnapshot(store, read) {
+      const [snapshot, setSnapshot] = React.useState(read)
       React.useEffect(function () {
         const listener = function () {
-          setSnapshot({ any: waitingStore.any, byPath: waitingStore.byPath })
+          setSnapshot(read())
         }
-        waitingStore.listeners.add(listener)
+        store.listeners.add(listener)
         listener()
         return function () {
-          waitingStore.listeners.delete(listener)
+          store.listeners.delete(listener)
         }
       }, [])
       return snapshot
+    }
+
+    function useWaiting() {
+      return useStoreSnapshot(waitingStore, function () {
+        return { any: waitingStore.any, byPath: waitingStore.byPath }
+      })
+    }
+
+    /**
+     * 右侧抽屉开不开：会话头按钮与抽屉组件共存于模块级的这一份状态。
+     * 用 React 状态串不起来两个独立挂载的槽位 —— 只有这里能保证是同一个开关。
+     */
+    const drawerStore = { open: false, listeners: new Set() }
+
+    function drawerOpen() {
+      return drawerStore.open
+    }
+
+    function setDrawerOpen(open) {
+      if (drawerStore.open === open) return
+      drawerStore.open = open
+      drawerStore.listeners.forEach(function (listener) {
+        listener()
+      })
+    }
+
+    function closeDrawer() {
+      setDrawerOpen(false)
+    }
+
+    function toggleDrawer() {
+      setDrawerOpen(!drawerStore.open)
+    }
+
+    /** Esc 收起：判定抽成纯函数，组件与测试走同一条路。 */
+    function drawerKeyDown(event) {
+      if (!event || event.key !== 'Escape') return false
+      closeDrawer()
+      return true
+    }
+
+    function useDrawerOpen() {
+      return useStoreSnapshot(drawerStore, drawerOpen)
     }
 
     /** 一个工作区的项目列表里，有没有行在等用户（宿主已经在行上算了 waiting）。 */
@@ -405,6 +487,40 @@ window.__ModuleLoader__.load({
         if (a === b) return 0
         return a < b ? 1 : -1
       })
+    }
+
+    /**
+     * 当前会话：主视图还留着的那一个。根作用域拿不到 sessionId，
+     * 只能按「这个会话还被主视图 retain 着」从会话列表里找。
+     */
+    function mainSessionId(state) {
+      const byId = (state && state.byId) || {}
+      const row = Object.values(byId).find(function (item) {
+        return item && item.retainedBy && (item.retainedBy.mainView ?? 0) > 0
+      })
+      return row ? row.id : null
+    }
+
+    /** 这个会话排在哪个工作区：认不出来返回 null，交给「最近有活动」的退路。 */
+    function sessionWorkspacePath(state, sessionId) {
+      if (sessionId === null || sessionId === undefined) return null
+      const items = (state && state.items) || []
+      const found = items.find(function (item) {
+        return item && Array.isArray(item.sessionIds) && item.sessionIds.indexOf(sessionId) !== -1
+      })
+      return found ? found.path : null
+    }
+
+    /**
+     * 抽屉首次打开时默认选哪个工作区：当前会话所在的那个。
+     * 认不出来（或它已经不在列表里）返回 null，由面板退回「最近有活动」。
+     */
+    function defaultWorkspacePath(workspaces, currentPath) {
+      if (typeof currentPath !== 'string' || currentPath === '') return null
+      const found = (workspaces || []).find(function (item) {
+        return item && item.path === currentPath
+      })
+      return found ? found.path : null
     }
 
     function formatTime(value) {
@@ -808,6 +924,141 @@ window.__ModuleLoader__.load({
           '这一页只看不改，也不用先在对话里跑过 /manager。看到的内容和 /manager doctor 一样：插件版本、哪些功能能用、git 状态、装了哪些技能、当前设置。',
         ),
         body,
+      )
+    }
+
+    /**
+     * 会话头右侧的入口：侧栏原来那个图标（窗口＋等待点）＋「项目面板」。
+     * 透明底、无边框；点一下开合右侧抽屉。
+     */
+    function PanelButton() {
+      const open = useDrawerOpen()
+
+      return h(
+        'button',
+        {
+          type: 'button',
+          className: open ? 'pp-header-btn is-active' : 'pp-header-btn',
+          title: open ? '收起项目面板' : '打开项目面板',
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open,
+          onClick: toggleDrawer,
+        },
+        h(PanelIcon, { size: 16 }),
+        PANEL_TITLE,
+      )
+    }
+
+    /** 拿不到宿主注入的会话列表时（旧版本或测试）：当成认不出当前会话。 */
+    function useNoSessionList() {
+      return null
+    }
+
+    /**
+     * 抽屉挂到 document.body 上：shell.overlay 自己的层只有 z-index 20，
+     * 窄屏下右侧栏（70/71）会压住它；portal 出去才能真的盖在整页最上层。
+     * 拿不到 react-dom 时退回就地渲染 —— 抽屉还能用，只是层级按槽位算。
+     */
+    let reactDomModule = null
+    function portalToBody(node) {
+      if (reactDomModule === null) {
+        try {
+          reactDomModule = require('react-dom') || {}
+        } catch (error) {
+          reactDomModule = {}
+        }
+      }
+      if (typeof reactDomModule.createPortal !== 'function' || !document.body) return node
+      return reactDomModule.createPortal(node, document.body)
+    }
+
+    /**
+     * 右侧覆盖式抽屉：打开时才挂到 body 上。
+     * 关闭按钮、点抽屉外的遮罩、Esc 都走同一个 closeDrawer —— 三条路一种行为。
+     * 样式挂在这个外壳上（它一直在浮层槽里）：抽屉关着时，入口按钮也有样式。
+     */
+    function PanelDrawer(props) {
+      const open = useDrawerOpen()
+      const closeRef = React.useRef(null)
+
+      // 当前会话所在的工作区：根作用域没有 sessionId，只能从会话列表里推。
+      const useSessions = typeof props.useSessions === 'function' ? props.useSessions : useNoSessionList
+      const sessionId = useSessions(mainSessionId)
+      const currentPath = props.useWorkspaces(function (state) {
+        return sessionWorkspacePath(state, sessionId)
+      })
+
+      // Esc 是全局的：焦点在抽屉里还是外面都收得起来。
+      React.useEffect(
+        function () {
+          if (!open) return undefined
+          function onKey(event) {
+            drawerKeyDown(event)
+          }
+          document.addEventListener('keydown', onKey)
+          return function () {
+            document.removeEventListener('keydown', onKey)
+          }
+        },
+        [open],
+      )
+
+      // 打开就把焦点给「关闭」：键盘用户不必先摸焦点在哪。
+      React.useEffect(
+        function () {
+          if (open && closeRef.current && typeof closeRef.current.focus === 'function') {
+            closeRef.current.focus()
+          }
+        },
+        [open],
+      )
+
+      const style = h('style', { key: 'project-panel-style' }, CSS)
+      if (!open) return style
+
+      return h(
+        React.Fragment,
+        null,
+        style,
+        portalToBody(
+          h(
+            'div',
+            { className: 'pp-overlay' },
+            h('div', { className: 'pp-overlay-scrim', 'aria-hidden': true, onClick: closeDrawer }),
+            h(
+              'div',
+              {
+                className: 'pp-drawer-panel',
+                role: 'dialog',
+                'aria-modal': true,
+                'aria-label': PANEL_TITLE,
+              },
+              h(
+                'div',
+                { className: 'pp-panel-head' },
+                h(
+                  'div',
+                  { className: 'pp-panel-title' },
+                  h('h2', { className: 'pp-section' }, PANEL_TITLE),
+                  currentPath === null
+                    ? h('p', { className: 'pp-warn' }, '没认出当前会话所在的工作区，先按最近有活动的那个排。')
+                    : h('p', { className: 'pp-intro' }, '项目做到哪一步、哪一步在等你，都摊在这里。检查由插件自己跑、结论由插件自己算 —— 这里只如实显示。'),
+                ),
+                h(
+                  'button',
+                  { type: 'button', className: 'pp-btn pp-drawer-close', ref: closeRef, onClick: closeDrawer },
+                  '关闭',
+                ),
+              ),
+              h(
+                'div',
+                { className: 'pp-panel-body' },
+                // 同一份 Panel：内容与轮询照旧，工作区默认当前会话所在的那个。
+                h(Panel, { useWorkspaces: props.useWorkspaces, defaultWorkspace: currentPath }),
+              ),
+            ),
+          ),
+        ),
       )
     }
 
@@ -1350,13 +1601,18 @@ window.__ModuleLoader__.load({
             if (boxRef.current && !boxRef.current.contains(event.target)) setOpen(false)
           }
           function onKey(event) {
-            if (event.key === 'Escape') setOpen(false)
+            if (event.key !== 'Escape') return
+            // 抽屉也用 Esc 收起。菜单在最上层，用 capture 阶段抢在抽屉之前拦下这一次：
+            // 一层一层退，别一下把菜单和抽屉一起关掉。
+            event.stopPropagation()
+            event.stopImmediatePropagation()
+            setOpen(false)
           }
           document.addEventListener('mousedown', onPointer)
-          document.addEventListener('keydown', onKey)
+          document.addEventListener('keydown', onKey, true)
           return function () {
             document.removeEventListener('mousedown', onPointer)
-            document.removeEventListener('keydown', onKey)
+            document.removeEventListener('keydown', onKey, true)
           }
         },
         [open],
@@ -1426,17 +1682,14 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 顶部那一条：标题与说明在左，工作区 / 自检 / 刷新在右（布局照旧），整条固定在页面上方。 */
+    /**
+     * 抽屉里的控制区：工作区 / 自检 / 刷新。标题与说明由抽屉的标题行画，
+     * 这里只放控件，不重复画一遍标题、也不加分隔线。
+     */
     function PanelHead(props) {
       return h(
         'div',
         { className: 'pp-head' },
-        h(
-          'div',
-          null,
-          h('h1', { className: 'pp-title' }, '项目面板'),
-          h('p', { className: 'pp-intro' }, '项目做到哪一步、哪一步在等你，都摊在这里。检查由插件自己跑、结论由插件自己算 —— 这一页只如实显示。'),
-        ),
         h(
           'div',
           { className: 'pp-controls' },
@@ -1517,13 +1770,15 @@ window.__ModuleLoader__.load({
         })
       }, [])
 
-      // 默认选最近有活动的那个工作区；用户选过之后就不再改它。
+      // 默认选当前会话所在的工作区；认不出（或它不在列表里）就退回「最近有活动」。
+      // 用户自己选过之后就不再改它。
       React.useEffect(
         function () {
           if (chosen !== null || workspaces.length === 0) return
-          setChosen(newestFirst(workspaces)[0].path)
+          const preferred = defaultWorkspacePath(workspaces, props.defaultWorkspace)
+          setChosen(preferred !== null ? preferred : newestFirst(workspaces)[0].path)
         },
-        [chosen, workspaces],
+        [chosen, workspaces, props.defaultWorkspace],
       )
 
       // 轮询 + 窗口聚焦即刷 + 手动刷新，都走同一个 tick。
@@ -1743,8 +1998,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { className: 'pp-page' },
-        h('style', null, CSS),
+        { className: 'pp-embed' },
         h(PanelHead, {
           workspaces: workspaces,
           chosen: chosen,
@@ -1977,6 +2231,22 @@ window.__ModuleLoader__.load({
         renderCriteria: renderCriteria,
         renderParts: renderParts,
         pageCss: CSS,
+        // 0.7.0：会话头入口按钮与右侧抽屉。组件与开合 store 都可单独渲染 / 断言。
+        Panel: Panel,
+        PanelButton: PanelButton,
+        PanelDrawer: PanelDrawer,
+        PanelIcon: PanelIcon,
+        panelTitle: PANEL_TITLE,
+        drawerOpen: drawerOpen,
+        closeDrawer: closeDrawer,
+        setDrawerOpen: setDrawerOpen,
+        toggleDrawer: toggleDrawer,
+        drawerKeyDown: drawerKeyDown,
+        publishWaiting: publishWaiting,
+        // 抽屉默认选哪个工作区：当前会话所在的那个，认不出退回「最近有活动」。
+        mainSessionId: mainSessionId,
+        sessionWorkspacePath: sessionWorkspacePath,
+        defaultWorkspacePath: defaultWorkspacePath,
       }
     }
 
@@ -2002,30 +2272,34 @@ window.__ModuleLoader__.load({
 
         ctx.effect(
           function () {
-            return ctx.locale.register(NS, { zh: { panel: '项目面板' } })
+            return ctx.locale.register(NS, { zh: { panel: PANEL_TITLE } })
           },
           'project_manager: panel dictionaries',
         )
 
         const t = ctx.locale.bind(NS)
 
-        // 面板与侧栏条目共用一个 id：点条目就切到这一页。
-        ctx.slots.inject('main', function () {
-          return ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, Panel)
-        })
-
-        ctx.slots.inject('sidebar.panellist', function () {
+        // 入口只留会话头这一个：中央栏的面板页与侧栏条目都不再注册，
+        // 面板只从右上角按钮打开（见 task 03：入口只剩一个）。
+        ctx.slots.inject('conversation.session.header.utilities', function () {
           return ctx.slots.register(
             {
-              name: 'sidebar.panellist',
-              id: PANEL_ID,
+              name: 'conversation.session.header.utilities',
+              id: HEADER_ENTRY_ID,
               order: 20,
               label: function () {
                 return t('panel')
               },
-              locale: NS,
             },
-            PanelIcon,
+            PanelButton,
+          )
+        })
+
+        // 右侧抽屉挂在整页最上层：它自己贴屏幕右边浮出来，不占对话栏。
+        ctx.slots.inject('shell.overlay', function () {
+          return ctx.slots.register(
+            { name: 'shell.overlay', id: DRAWER_ENTRY_ID, order: 20 },
+            PanelDrawer,
           )
         })
       },

@@ -18,8 +18,13 @@ globalThis.window = {
       captured.definition = definition
     },
   },
+  // 注册面的用例会真的跑 apply（它会起「有没有东西在等」的全局扫描与 focus 监听），
+  // 这里给同名空壳；扫描的定时器由测试在收尾时调 effect 的清理函数停掉。
+  addEventListener() {},
+  removeEventListener() {},
 }
-globalThis.document = { addEventListener() {}, removeEventListener() {} }
+// 抽屉要 portal 到 body：给一个假 body 装 portal 的目标节点。
+globalThis.document = { addEventListener() {}, removeEventListener() {}, body: {} }
 globalThis.__PROJECT_PANEL_HOOKS__ = {}
 
 await import('../client.js')
@@ -27,6 +32,7 @@ await import('../client.js')
 // 假 React：只跑工厂函数与组件函数，不渲染 DOM。createElement 造一棵能遍历的树，
 // 好让「更多操作」区与「自检」抽屉的**初始渲染**也能被断言（交互仍只能由用户在界面上点）。
 const react = {
+  Fragment: 'fragment',
   createElement(type, props, ...children) {
     return { type, props: props || {}, children }
   },
@@ -42,15 +48,24 @@ const react = {
   },
 }
 
-captured.definition.factory(function require(name) {
-  if (name === 'react') return react
-  throw new Error(`测试没有提供模块：${name}`)
-})
+// 假 react-dom：只记下 portal 画到了哪个容器上，不碰 DOM。
+const portalCalls = []
+const fakeReactDom = {
+  createPortal(node, container) {
+    portalCalls.push(container)
+    return { type: 'portal', props: { container }, children: [node] }
+  },
+}
 
-const plugin = captured.definition.factory(function require(name) {
+function fakeRequire(name) {
   if (name === 'react') return react
+  if (name === 'react-dom') return fakeReactDom
   throw new Error(`测试没有提供模块：${name}`)
-})
+}
+
+captured.definition.factory(fakeRequire)
+
+const plugin = captured.definition.factory(fakeRequire)
 
 const pure = globalThis.__PROJECT_PANEL_HOOKS__.pure
 
@@ -628,7 +643,7 @@ test('自检抽屉：报告原样显示，读不到就说清哪一步；全程�
 
 // ── 顶部：固定在页面上方，按钮全在左上角 ──────────────────
 
-test('顶部那一条：标题与说明在左，工作区、自检、刷新在右（布局照旧）', () => {
+test('控制区：工作区、自检、刷新都在；标题由抽屉的标题行画，这里不重复', () => {
   const head = pure.PanelHead({
     workspaces: [{ path: '/tmp/a', title: '甲', updatedAt: '2026-12-01T00:00:00.000Z' }],
     chosen: '/tmp/a',
@@ -640,24 +655,20 @@ test('顶部那一条：标题与说明在左，工作区、自检、刷新在�
   })
 
   const text = textOf(head)
-  for (const label of ['项目面板', '工作区', '自检', '刷新']) {
+  for (const label of ['工作区', '自检', '刷新']) {
     assert.ok(text.includes(label), label)
   }
+  assert.doesNotMatch(text, /项目面板/, '标题已经由抽屉的标题行画了，控制区不再重复')
 
-  // 左标题、右按钮：控制区只放工作区、自检、刷新，标题不在里面。
   const controls = findAll(head, (node) => node.props && node.props.className === 'pp-controls')
   assert.equal(controls.length, 1, '工作区 / 自检 / 刷新在同一个控制区里')
-  const controlsText = textOf(controls[0])
-  for (const label of ['工作区', '自检', '刷新']) {
-    assert.ok(controlsText.includes(label), label)
-  }
-  assert.doesNotMatch(controlsText, /项目面板/)
-
   assert.equal(
     findAll(head, (node) => node.props && node.props.className === 'pp-head-row').length,
     0,
-    '上一版把按钮全挪到左边的那排；布局已经恢复，不该再有',
+    '上一版把按钮全挪到左边的那排；不该再有',
   )
+  // AC-7：抽屉与标题行不加白底与分隔线。
+  assert.doesNotMatch(pure.pageCss, /\.pp-head\{[^}]*border-bottom/, '控制区不加分隔线')
 })
 
 test('自检抽屉：按钮在左边，右上角留给窗口按钮', () => {
@@ -681,9 +692,9 @@ test('自检抽屉：按钮在左边，右上角留给窗口按钮', () => {
   assert.match(pure.pageCss, /\.pp-drawer-actions\{[^}]*flex-wrap/)
 })
 
-test('顶部固定：页面分成「标题条 + 自己的滚动区」，不是整页一起滚', () => {
-  assert.match(pure.pageCss, /\.pp-page\{[^}]*display:flex/)
-  assert.match(pure.pageCss, /\.pp-page\{[^}]*flex-direction:column/)
+test('抽屉里的面板分成「控制区 + 自己的滚动区」，不是整页一起滚', () => {
+  assert.match(pure.pageCss, /\.pp-embed\{[^}]*display:flex/)
+  assert.match(pure.pageCss, /\.pp-embed\{[^}]*flex-direction:column/)
   assert.match(pure.pageCss, /\.pp-scroll\{[^}]*overflow-y:auto/)
   assert.match(pure.pageCss, /\.pp-scroll-box\{[^}]*overflow-y:auto/)
 })
@@ -726,4 +737,327 @@ test('分成哪几块活：条目装进可下滑的框，标题留在框外', ()
   assert.equal(boxes.length, 1, '部分列表要有一个自己的滚动框')
   assert.match(textOf(boxes[0]), /P1/)
   assert.doesNotMatch(textOf(boxes[0]), /分成哪几块活/, '标题不该跟着列表一起滚')
+})
+
+// ── 0.7.0：会话头入口按钮 + 右侧覆盖式抽屉 ─────────────────────
+
+/**
+ * 抽屉里的面板要走宿主注入的标准 props：假一份工作区快照 + 会话快照。
+ * 当前会话（主视图 retain 着的那个）排在第二个工作区里 —— 默认不该选「最近有活动」的那个。
+ */
+const CURRENT_SESSION = 'session-current'
+const CURRENT_PATH = '/tmp/b'
+
+const WORKSPACE_SNAPSHOT = {
+  items: [
+    { path: '/tmp/a', title: '甲', sessionIds: ['session-old'], updatedAt: '2026-12-01T00:00:00.000Z' },
+    { path: CURRENT_PATH, title: '乙', sessionIds: [CURRENT_SESSION], updatedAt: '2026-11-01T00:00:00.000Z' },
+  ],
+}
+
+const SESSION_SNAPSHOT = {
+  byId: {
+    [CURRENT_SESSION]: { id: CURRENT_SESSION, retainedBy: { mainView: 1 } },
+    'session-background': { id: 'session-background', retainedBy: { mainView: 0 } },
+  },
+}
+
+function fakeUseWorkspaces(selector) {
+  return selector(WORKSPACE_SNAPSHOT)
+}
+
+function fakeUseSessions(selector) {
+  return selector(SESSION_SNAPSHOT)
+}
+
+/** 抽屉组件要的标准 props：宿主两个快照钩子，用例可按需要换掉其中一个。 */
+function drawerProps(overrides) {
+  return Object.assign(
+    { useWorkspaces: fakeUseWorkspaces, useSessions: fakeUseSessions },
+    overrides || {},
+  )
+}
+
+/** 每个用例前后都回到「抽屉关着、没有东西在等」的起点，用例之间不互相喂状态。 */
+function resetDrawer() {
+  pure.setDrawerOpen(false)
+  pure.publishWaiting({})
+}
+
+function findButton(tree, label) {
+  return findAll(tree, (node) => node.type === 'button' && textOf(node) === label)[0]
+}
+
+function findClass(tree, className) {
+  return findAll(tree, (node) => node.props && node.props.className === className)
+}
+
+test('会话头按钮：名字是「项目面板」，点一下开合抽屉', () => {
+  resetDrawer()
+  try {
+    const closed = pure.PanelButton({})
+    const button = findAll(closed, (node) => node.type === 'button')[0]
+    assert.ok(button, '会话头要有按钮')
+    assert.match(textOf(button), /项目面板/)
+    assert.equal(button.props['aria-expanded'], false, '关着时 aria-expanded 是 false')
+
+    button.props.onClick()
+    assert.equal(pure.drawerOpen(), true, '点一下要开')
+
+    const opened = findAll(pure.PanelButton({}), (node) => node.type === 'button')[0]
+    assert.equal(opened.props['aria-expanded'], true, '开着时 aria-expanded 是 true')
+    assert.match(opened.props.className, /is-active/, '开着时按钮要标出当前状态')
+
+    opened.props.onClick()
+    assert.equal(pure.drawerOpen(), false, '再点一下要收')
+  } finally {
+    resetDrawer()
+  }
+})
+
+test('会话头按钮：图标就是侧栏原来那个（窗口＋等待点），透明底、无边框', () => {
+  resetDrawer()
+  try {
+    const button = findAll(pure.PanelButton({}), (node) => node.type === 'button')[0]
+    const icons = findAll(button, (node) => node.type === pure.PanelIcon)
+    assert.equal(icons.length, 1, '按钮里的图标就是侧栏原来那个 PanelIcon')
+    assert.equal(icons[0].props.size, 16, '图标尺寸与侧栏那枚一致')
+
+    // 点画在图标里面（与侧栏同一个实现），不再另画一个 span。
+    assert.equal(
+      findAll(pure.PanelIcon({ size: 16 }), (node) => node.type === 'circle').length,
+      0,
+      '没有东西在等时图标里不带点',
+    )
+    pure.publishWaiting({ A: true })
+    const lit = pure.PanelIcon({ size: 16 })
+    assert.equal(findAll(lit, (node) => node.type === 'circle').length, 1, '有东西在等时图标里带一个点')
+    assert.equal(findAll(lit, (node) => node.type === 'rect').length, 1, '图标仍是窗口，不是另画一个点')
+    assert.equal(
+      findAll(pure.PanelButton({}), (node) => node.props && node.props.className === 'pp-header-dot').length,
+      0,
+      '不再另画一个点，点就在图标里',
+    )
+
+    // AC-7：按钮背景透明、无边框，hover 只加很轻的底色。
+    assert.match(pure.pageCss, /\.pp-header-btn\{[^}]*border:none/)
+    assert.match(pure.pageCss, /\.pp-header-btn\{[^}]*background:transparent/)
+    assert.match(pure.pageCss, /\.pp-header-btn:hover\{[^}]*background:color-mix/)
+  } finally {
+    resetDrawer()
+  }
+})
+
+test('抽屉：关着不画浮层；打开 portal 到 body，复用同一个 Panel', () => {
+  resetDrawer()
+  try {
+    const closed = pure.PanelDrawer(drawerProps())
+    assert.ok(closed, '外壳一直挂在浮层槽里（面板样式跟着它），关着时不画浮层')
+    assert.equal(findClass(closed, 'pp-overlay').length, 0, '关着时不该占页面')
+
+    pure.setDrawerOpen(true)
+    const tree = pure.PanelDrawer(drawerProps())
+    assert.ok(tree, '打开时要渲染')
+
+    // AC-7：shell.overlay 那层只有 z-index 20，窄屏的右侧栏会压住它 —— 必须 portal 到 body。
+    assert.equal(portalCalls[portalCalls.length - 1], document.body, '抽屉 portal 到 document.body')
+    const overlay = findClass(tree, 'pp-overlay')[0]
+    assert.ok(overlay, '打开时画在整页浮层里')
+    assert.equal(findClass(tree, 'pp-overlay-scrim').length, 1, '抽屉外面有一层可点的遮罩')
+    const drawer = findClass(tree, 'pp-drawer-panel')
+    assert.equal(drawer.length, 1, '抽屉自己贴屏幕右边')
+    assert.match(textOf(drawer[0]), /项目面板/, '抽屉有自己的标题行')
+    assert.ok(findButton(tree, '关闭'), '标题行里有关闭按钮')
+
+    const panels = findAll(tree, (node) => node.type === pure.Panel)
+    assert.equal(panels.length, 1, '内容复用同一个 Panel 组件')
+    assert.equal(
+      panels[0].props.defaultWorkspace,
+      CURRENT_PATH,
+      '工作区默认当前会话所在的那个（不是最近有活动的「甲」）',
+    )
+    assert.equal(panels[0].props.useWorkspaces, fakeUseWorkspaces, '宿主注入的 useWorkspaces 要原样传进去')
+  } finally {
+    resetDrawer()
+  }
+})
+
+test('抽屉：认不出当前会话的工作区时，明说会用「最近有活动」', () => {
+  resetDrawer()
+  try {
+    pure.setDrawerOpen(true)
+    const known = textOf(pure.PanelDrawer(drawerProps()))
+    assert.doesNotMatch(known, /没认出当前会话所在的工作区/, '认得出就不说这句')
+    assert.match(known, /项目做到哪一步/, '抽屉标题行保留面板的说明')
+
+    // 会话列表拿不到（老宿主 / 测试环境）：退回最近有活动，并把退路说清楚。
+    const fallback = textOf(pure.PanelDrawer(drawerProps({ useSessions: null })))
+    assert.match(fallback, /没认出当前会话所在的工作区/)
+  } finally {
+    resetDrawer()
+  }
+})
+
+test('抽屉的三种关闭：关闭按钮、点抽屉外遮罩、Esc 走同一个关闭动作', () => {
+  resetDrawer()
+  try {
+    pure.setDrawerOpen(true)
+    const tree = pure.PanelDrawer(drawerProps())
+    const close = findButton(tree, '关闭')
+    const scrim = findClass(tree, 'pp-overlay-scrim')[0]
+    // 同一个动作：两处绑的是同一个函数，不是各写一份。
+    assert.equal(close.props.onClick, scrim.props.onClick, '关闭按钮与遮罩共用一个关闭动作')
+
+    scrim.props.onClick()
+    assert.equal(pure.drawerOpen(), false, '点抽屉外面要收起')
+    assert.equal(findClass(pure.PanelDrawer(drawerProps()), 'pp-overlay').length, 0, '收起后浮层不再画')
+
+    pure.setDrawerOpen(true)
+    findButton(pure.PanelDrawer(drawerProps()), '关闭').props.onClick()
+    assert.equal(pure.drawerOpen(), false, '关闭按钮要收起')
+
+    pure.setDrawerOpen(true)
+    assert.equal(pure.drawerKeyDown({ key: 'Escape' }), true, 'Esc 要被认出来')
+    assert.equal(pure.drawerOpen(), false, 'Esc 要收起')
+    assert.equal(pure.drawerKeyDown({ key: 'Enter' }), false, '别的键不该收起抽屉')
+    assert.equal(pure.drawerKeyDown(null), false)
+    assert.equal(pure.drawerOpen(), false)
+  } finally {
+    resetDrawer()
+  }
+})
+
+test('开合 store：默认关着，来回切换两次回到原样', () => {
+  resetDrawer()
+  try {
+    assert.equal(pure.drawerOpen(), false, '默认是关着的')
+    pure.toggleDrawer()
+    assert.equal(pure.drawerOpen(), true)
+    pure.toggleDrawer()
+    assert.equal(pure.drawerOpen(), false, '连点两次回到关着')
+    pure.setDrawerOpen(true)
+    pure.setDrawerOpen(true)
+    assert.equal(pure.drawerOpen(), true, '重复置为开不会报错')
+    pure.closeDrawer()
+    assert.equal(pure.drawerOpen(), false)
+  } finally {
+    resetDrawer()
+  }
+})
+
+test('抽屉里的面板只画内容：控制区、滚动区都在，整页容器不再画', () => {
+  const panel = pure.Panel({ useWorkspaces: fakeUseWorkspaces })
+  assert.equal(findClass(panel, 'pp-embed').length, 1, '面板只交给抽屉那层壳')
+  assert.equal(findClass(panel, 'pp-page').length, 0, '中央栏面板页已经删掉')
+  assert.equal(findClass(panel, 'pp-scroll').length, 1, '内容区还是自己滚')
+
+  // 控制区照旧在；标题由抽屉的标题行画，面板头不再重复。
+  const headElement = findAll(panel, (node) => node.type === pure.PanelHead)[0]
+  assert.ok(headElement, '控制区还在')
+  assert.equal(headElement.props.embedded, undefined, '不再有「整页 / 抽屉」两种外壳')
+})
+
+test('工作区默认当前会话：认得出就用它，认不出才交回「最近有活动」', () => {
+  assert.equal(pure.mainSessionId(SESSION_SNAPSHOT), CURRENT_SESSION, '取主视图 retain 着的那个会话')
+  assert.equal(pure.sessionWorkspacePath(WORKSPACE_SNAPSHOT, CURRENT_SESSION), CURRENT_PATH)
+  assert.equal(pure.sessionWorkspacePath(WORKSPACE_SNAPSHOT, null), null, '没有会话就认不出工作区')
+
+  assert.equal(pure.defaultWorkspacePath(WORKSPACE_SNAPSHOT.items, CURRENT_PATH), CURRENT_PATH, '当前会话的工作区优先')
+  assert.equal(pure.defaultWorkspacePath(WORKSPACE_SNAPSHOT.items, '/tmp/gone'), null, '它已经不在列表里就交回退路')
+  assert.equal(pure.defaultWorkspacePath(WORKSPACE_SNAPSHOT.items, null), null, '认不出就交回退路')
+
+  // 没有主视图会话 / 没有列表：返回 null，不猜。
+  assert.equal(pure.mainSessionId({ byId: { s: { id: 's', retainedBy: { mainView: 0 } } } }), null)
+  assert.equal(pure.mainSessionId(null), null)
+  assert.equal(pure.sessionWorkspacePath(null, CURRENT_SESSION), null)
+})
+
+test('抽屉从标题栏下面开始、贴右边、满高、内部滚动，背景融进页面（AC-7）', () => {
+  // 顶部让开窗口标题栏：不试图盖住原生窗口按钮（它们不在网页层里）。
+  assert.match(pure.pageCss, /\.pp-overlay\{[^}]*position:fixed/)
+  assert.match(pure.pageCss, /\.pp-overlay\{[^}]*top:var\(--dsh-frame-chrome-top,0px\)/)
+  assert.match(pure.pageCss, /\.pp-overlay\{[^}]*bottom:0/)
+  assert.match(pure.pageCss, /\.pp-overlay\{[^}]*z-index:1000/)
+  assert.match(pure.pageCss, /\.pp-overlay\{[^}]*justify-content:flex-end/)
+  // 背景融进页面：不加白底、不加分隔线。
+  assert.match(pure.pageCss, /\.pp-drawer-panel\{[^}]*background:var\(--dsw-alias-bg-base/)
+  assert.doesNotMatch(pure.pageCss, /\.pp-drawer-panel\{[^}]*border-left/, '抽屉不加左侧分隔线')
+  assert.doesNotMatch(pure.pageCss, /\.pp-panel-head\{[^}]*border-bottom/, '标题行不加分隔线')
+  // 宽度、满高、内部滚动。
+  assert.match(pure.pageCss, /\.pp-drawer-panel\{[^}]*width:min\(720px,92vw\)/)
+  assert.match(pure.pageCss, /\.pp-drawer-panel\{[^}]*height:100%/)
+  assert.match(pure.pageCss, /\.pp-drawer-panel\{[^}]*flex-direction:column/)
+  assert.match(pure.pageCss, /\.pp-panel-body\{[^}]*flex:1/)
+  assert.match(pure.pageCss, /@keyframes pp-slide-in/)
+  // 窄窗口里列表与详情上下排，不让 240px 的列表把详情挤成一条缝。
+  assert.match(pure.pageCss, /@media \(max-width:560px\)\{\.pp-embed \.pp-body\{flex-direction:column\}/)
+})
+
+test('客户端注册：入口只剩会话头按钮，中央栏页与侧栏入口都不再注册（AC-4）', () => {
+  const injected = []
+  const registrations = []
+  const cleanups = []
+
+  const ctx = {
+    effect(callback, label) {
+      const dispose = callback()
+      if (typeof dispose === 'function') cleanups.push({ label, dispose })
+      return dispose
+    },
+    locale: {
+      register() {
+        return function () {}
+      },
+      bind() {
+        return function (key) {
+          return key
+        }
+      },
+    },
+    slots: {
+      inject(name, callback) {
+        injected.push(name)
+        return callback()
+      },
+      register(spec, Component) {
+        registrations.push({ spec, Component })
+        return function () {}
+      },
+    },
+  }
+
+  try {
+    plugin.apply(ctx)
+  } finally {
+    // apply 起了全局扫描（定时器 + focus 监听）：收尾必须停掉，否则 node test/run.js 退不出去。
+    for (const item of cleanups) item.dispose()
+  }
+
+  assert.deepEqual(
+    injected,
+    ['conversation.session.header.utilities', 'shell.overlay'],
+    '只注册两个槽：会话头按钮与整页浮层里的抽屉',
+  )
+
+  const byName = {}
+  for (const item of registrations) byName[item.spec.name] = item
+
+  // AC-4：入口只剩右上角这一个 —— 中央栏面板页与侧栏条目都不再注册。
+  assert.equal(byName.main, undefined, '中央栏不再注册面板页')
+  assert.equal(byName['sidebar.panellist'], undefined, '侧栏不再注册「项目面板」')
+
+  // 留下来的两个槽：会话头按钮与整页浮层里的抽屉。
+  assert.equal(byName['conversation.session.header.utilities'].Component, pure.PanelButton)
+  assert.equal(byName['shell.overlay'].Component, pure.PanelDrawer)
+
+  // id 各自独立，也不再用原来的 'project-panel'（那是中央栏 / 侧栏的键）。
+  const headerId = byName['conversation.session.header.utilities'].spec.id
+  const drawerId = byName['shell.overlay'].spec.id
+  assert.notEqual(headerId, 'project-panel')
+  assert.notEqual(drawerId, 'project-panel')
+  assert.notEqual(headerId, drawerId)
+  for (const name of ['conversation.session.header.utilities', 'shell.overlay']) {
+    assert.equal(typeof byName[name].spec.id, 'string')
+    assert.ok(byName[name].spec.id.length > 0)
+  }
 })
