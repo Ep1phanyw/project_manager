@@ -4,7 +4,16 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { bundledRoot, flowBrief, flowSkillRegistrations, missingSkills, readSkill } from '../lib/skills.js'
+import {
+  FLOW,
+  bundledRoot,
+  flowBrief,
+  flowSkillRegistrations,
+  missingSkills,
+  readSkill,
+  skillRegistrations,
+  standaloneSkillRegistrations,
+} from '../lib/skills.js'
 
 function fakeRoot(present = ['wayfinder', 'to-spec']) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-skills-'))
@@ -64,6 +73,105 @@ test('wayfinder 正文带上了地图、决定工单、六段骨架与交棒约�
 
   // 技能缺装时的内联兜底。
   assert.match(body, /not installed/)
+})
+
+test('包里自带的两个独立技能都能读到正文：架构扫描要自带附件要点与深度模块词汇', () => {
+  const improve = readSkill('improve-codebase-architecture', bundledRoot(), null)
+  const review = readSkill('code-review', bundledRoot(), null)
+
+  assert.ok(improve && improve.length > 2000, 'improve-codebase-architecture 应该有正文')
+  assert.ok(review && review.length > 1000, 'code-review 应该有正文')
+
+  // 架构扫描：写临时目录的 HTML 报告（Tailwind + Mermaid）、before/after、让用户挑一个。
+  assert.match(improve, /architecture-review-<timestamp>\.html/)
+  assert.match(improve, /cdn\.tailwindcss\.com/)
+  assert.match(improve, /Mermaid/)
+  assert.match(improve, /before\/after/i)
+  assert.match(improve, /Which of these would you like to explore/)
+
+  // 附件是技能正文里指不到的链接：HTML 脚手架与画图要点必须已经内联。
+  assert.doesNotMatch(improve, /HTML-REPORT\.md/)
+  assert.match(improve, /mermaid\.initialize/)
+  assert.match(improve, /Cross-section|Mass diagram|Call-graph collapse/)
+
+  // 深度模块词汇与 deletion test 内联（本机没装 codebase-design 时也能用）。
+  for (const term of ['module', 'interface', 'depth', 'seam', 'adapter', 'leverage', 'locality']) {
+    assert.match(improve, new RegExp(`\\*\\*${term}\\*\\*`, 'i'), `词汇表里要有 ${term}`)
+  }
+  assert.match(improve, /deletion test/i)
+  assert.match(improve, /codebase-design/)
+
+  // 依赖的 grilling / domain-modeling 缺装时就地内联做同样的事，流程不断。
+  assert.match(improve, /not installed/)
+
+  // 两轴审查：两个并行子代理照旧，spec 来源换成本仓库 .scratch/ 的约定。
+  assert.match(review, /parallel sub-agents/)
+  assert.match(review, /## Standards/)
+  assert.match(review, /## Spec/)
+  assert.match(review, /\.scratch\/<feature>\/spec\.md/)
+  assert.match(review, /docs\/agents\/issue-tracker\.md/)
+  assert.doesNotMatch(review, /setup-matt-pocock-skills/)
+})
+
+test('独立技能也注册原名 + 别名，只给用户，且不进流程引导', () => {
+  const registrations = standaloneSkillRegistrations(bundledRoot(), null)
+
+  assert.deepEqual(
+    registrations.map((item) => item.name),
+    [
+      'improve-codebase-architecture',
+      'project-manager-architecture',
+      'code-review',
+      'project-manager-review',
+    ],
+  )
+  for (const item of registrations) {
+    assert.equal(item.invocation.modelInvocable, false, '独立技能只给用户，模型手里有内联要点')
+    assert.equal(item.invocation.userInvocable, true)
+    assert.equal(item.source, 'bundled', 'source 缺了会让加载时报错')
+    // 独立技能是整份正文，不加「第 N 步」的流程包装。
+    assert.doesNotMatch(item.content, /第 \d 步/)
+  }
+
+  // 它们不进 FLOW、不出现在 /manager 的流程指令里。
+  assert.deepEqual(
+    FLOW.map((skill) => skill.name),
+    ['wayfinder', 'to-spec', 'to-tickets'],
+  )
+  const brief = flowBrief(bundledRoot(), null)
+  for (const skill of registrations) {
+    assert.ok(!brief.includes(skill.name), `流程指令里不该出现 ${skill.name}`)
+  }
+
+  // 全部注册条目 = 三个流程技能 × 2 + 两个独立技能 × 2。
+  const all = skillRegistrations(bundledRoot(), null)
+  assert.equal(all.length, 10)
+  assert.deepEqual(
+    all.slice(0, 6).map((item) => item.name),
+    flowSkillRegistrations(bundledRoot(), null).map((item) => item.name),
+  )
+})
+
+test('独立技能也走本地优先、包里兜底', () => {
+  const { root: bundled, cleanup: cleanupBundled } = fakeRoot(['improve-codebase-architecture'])
+  const { root: local, cleanup: cleanupLocal } = fakeRoot([])
+  try {
+    let found = standaloneSkillRegistrations(bundled, local)
+    assert.deepEqual(
+      found.map((item) => item.name),
+      ['improve-codebase-architecture', 'project-manager-architecture'],
+    )
+    assert.match(found[0].content, /正文 improve-codebase-architecture/)
+    assert.equal(found[0].source, 'bundled')
+
+    writeFileSync(join(local, 'improve-codebase-architecture.md'), '# 本地\n\n本地的架构扫描。\n')
+    found = standaloneSkillRegistrations(bundled, local)
+    assert.match(found[0].content, /本地的架构扫描/)
+    assert.equal(found[0].source, 'local')
+  } finally {
+    cleanupBundled()
+    cleanupLocal()
+  }
 })
 
 test('每个技能注册两份：原名 + 前缀别名，都只给用户调用', () => {
