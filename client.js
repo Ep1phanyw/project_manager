@@ -563,7 +563,7 @@ window.__ModuleLoader__.load({
       if (decision.kind === 'confirm-part') {
         return decision.summary || '这个部分已产出材料，等你亲眼确认。'
       }
-      return decision.summary || '整体验收跑过了，等你点头。'
+      return decision.summary || '收尾验收跑过了，等你点头。'
     }
 
     /** 当前该出现的裁决：宿主算好，这里只翻成一张卡。 */

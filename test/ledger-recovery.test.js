@@ -5,7 +5,7 @@ import { formatStatus } from '../lib/format.js'
 import { parseRecords, renderRecords } from '../lib/records.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { approved } from './world.js'
+import { approved, failingStore, until } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -25,36 +25,13 @@ function setup({
   return approved({ store, acceptance: checked(['能登录']), parts: PLAN, runChild, strayCheck })
 }
 
-/** 等到盘上出现（或满足）某个条件，最多等一会儿。 */
-async function until(check, label) {
-  for (let i = 0; i < 200; i += 1) {
-    if (check()) return
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-  throw new Error(`等不到：${label}`)
-}
-
 // ── 在飞台账：结算写不回去 ────────────────────────────────
 
 test('结果没能落盘时，把出口说出来，并且真的能从「在飞」里出来', async () => {
-  const base = memoryStore()
-  let armed = false
-  let writes = 0
-
   // 第二次写入（= 把结果替换掉那条在飞）失败：模拟磁盘满、被锁住。
-  const store = {
-    ...base,
-    write: (slug, documents) => {
-      if (armed) {
-        writes += 1
-        if (writes === 2) throw new Error('磁盘满了')
-      }
-      return base.write(slug, documents)
-    },
-  }
-
-  const { state } = setup({ store })
-  armed = true
+  const failing = failingStore({ failOn: 2 })
+  const { state } = setup({ store: failing.store })
+  failing.arm()
 
   const dispatched = await state.dispatchNext({})
 
@@ -161,5 +138,9 @@ test('老文件里没写输出断言：读得出来，但标成宽容，且不�
   // 仍然读得出来（不把老项目读死），但宽容是**推断**的，不是它声明的。
   assert.equal(project.acceptance[0].check.allowEmptyOutput, true)
   assert.equal(project.acceptance[0].check.inferredEmptyOutput, true)
-  assert.match(formatStatus(project), /没写输出断言/)
+
+  // 这句话只说一次：展示面调 describeCheckForDisplay，自己不再拼第二份。
+  const text = formatStatus(project)
+  assert.match(text, /没写输出断言/)
+  assert.equal(text.split('没写输出断言').length - 1, 1, text)
 })
