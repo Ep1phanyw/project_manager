@@ -45,6 +45,24 @@ function emptyWorkspace() {
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
+/** 假会话：武装按会话 id 记，所以每个用例都显式带一个，别跨用例混用。 */
+let sessionSeq = 0
+function fakeAgent() {
+  sessionSeq += 1
+  return { id: `registration-session-${sessionSeq}` }
+}
+
+/**
+ * 装好插件并把一个会话武装起来：跑任意一次 /manager 都算武装，
+ * 这里用「没有项目时的 status」（走引导，不碰项目）。
+ */
+async function installArmed(workspace) {
+  const installed = install(workspace)
+  const agent = fakeAgent()
+  await installed.commands[0].handler({ rawInput: 'status', agent })
+  return { ...installed, agent }
+}
+
 test('装好之后注册了 /manager 命令与七个工具', () => {
   const { tools, commands } = install('D:\\plugin')
 
@@ -65,13 +83,18 @@ test('/manager 在还没有项目时给出建项目的流程，而不是一句�
   const workspace = emptyWorkspace()
   try {
     const { commands } = install(workspace.dir)
+    const agent = fakeAgent()
 
     for (const rawInput of ['', 'status', '  status  ']) {
-      const result = await commands[0].handler({ rawInput, agent: {} })
+      const result = await commands[0].handler({ rawInput, agent })
       assert.equal(result.kind, 'success', `${JSON.stringify(rawInput)} 应该走引导`)
       assert.match(result.text, /还没有项目/)
-      assert.match(result.text, /grill-with-docs/)
+      // 流程第一步是 wayfinder：grill 已退役，引导里只该出现新的三步。
+      assert.match(result.text, /wayfinder/)
+      assert.doesNotMatch(result.text, /grill-with-docs/)
       assert.match(result.text, /manager_plan/)
+      // 跑过任意一次 /manager，本会话就算武装了 —— 输出里要说出来。
+      assert.match(result.text, /本会话已武装/)
     }
   } finally {
     workspace.cleanup()
@@ -81,11 +104,11 @@ test('/manager 在还没有项目时给出建项目的流程，而不是一句�
 test('计划里的「来源」能传进来、要真的存在、并写进 plan.md', async () => {
   const workspace = emptyWorkspace()
   try {
-    const { tools } = install(workspace.dir)
+    const { tools, agent } = await installArmed(workspace.dir)
     const start = tools.find((tool) => tool.name === 'manager_start')
     const plan = tools.find((tool) => tool.name === 'manager_plan')
 
-    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent: {} })
+    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
     const issues = join(workspace.dir, '.scratch', 'demo', 'issues')
     mkdirSync(issues, { recursive: true })
     writeFileSync(join(issues, '01-do-login.md'), '# 做登录\n', 'utf8')
@@ -96,14 +119,14 @@ test('计划里的「来源」能传进来、要真的存在、并写进 plan.md
     const params = plan.parameters.properties.parts.items.properties
     assert.ok(params.origin, 'manager_plan 的部分要接受 origin')
 
-    await plan.execute({ parts: [{ ...part, origin: '01-do-login' }] }, { agent: {} })
+    await plan.execute({ parts: [{ ...part, origin: '01-do-login' }] }, { agent })
     assert.match(
       readFileSync(join(workspace.dir, '.scratch', 'demo', 'plan.md'), 'utf8'),
       /- 来源：01-do-login/,
     )
 
     await assert.rejects(
-      plan.execute({ parts: [{ ...part, origin: '不存在的' }] }, { agent: {} }),
+      plan.execute({ parts: [{ ...part, origin: '不存在的' }] }, { agent }),
       /来源/,
     )
   } finally {
@@ -114,14 +137,14 @@ test('计划里的「来源」能传进来、要真的存在、并写进 plan.md
 test('/manager decline 只转发裁决给的动作，不自己猜打回谁', async () => {
   const workspace = emptyWorkspace()
   try {
-    const { tools, commands } = install(workspace.dir)
+    const { tools, commands, agent } = await installArmed(workspace.dir)
     await tools
       .find((tool) => tool.name === 'manager_start')
-      .execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent: {} })
+      .execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
     await tools
       .find((tool) => tool.name === 'manager_plan')
-      .execute({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] }, { agent: {} })
-    await commands[0].handler({ rawInput: 'approve', agent: {} })
+      .execute({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] }, { agent })
+    await commands[0].handler({ rawInput: 'approve', agent })
 
     // 手写一条待确认记录：走子对话要平台能力，这里只验命令的转发与留痕。
     writeFileSync(
@@ -141,11 +164,11 @@ test('/manager decline 只转发裁决给的动作，不自己猜打回谁', asy
       'utf8',
     )
 
-    const declined = await commands[0].handler({ rawInput: 'decline 不行', agent: {} })
+    const declined = await commands[0].handler({ rawInput: 'decline 不行', agent })
     assert.equal(declined.kind, 'success', declined.text)
     assert.match(declined.text, /已打回/)
 
-    assert.match((await commands[0].handler({ rawInput: '', agent: {} })).text, /用户打回/)
+    assert.match((await commands[0].handler({ rawInput: '', agent })).text, /用户打回/)
   } finally {
     workspace.cleanup()
   }
@@ -154,27 +177,27 @@ test('/manager decline 只转发裁决给的动作，不自己猜打回谁', asy
 test('/manager approve 走用户路径，批准后阶段变成执行', async () => {
   const workspace = emptyWorkspace()
   try {
-    const { tools, commands } = install(workspace.dir)
+    const { tools, commands, agent } = await installArmed(workspace.dir)
     const start = tools.find((tool) => tool.name === 'manager_start')
     const plan = tools.find((tool) => tool.name === 'manager_plan')
 
     await start.execute(
       { name: 'demo', goal: '做点事', acceptance: checked(['一条']) },
-      { agent: {} },
+      { agent },
     )
     await plan.execute(
       { parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
-      { agent: {} },
+      { agent },
     )
 
-    assert.match((await commands[0].handler({ rawInput: '', agent: {} })).text, /待批准/)
+    assert.match((await commands[0].handler({ rawInput: '', agent })).text, /待批准/)
 
-    const approved = await commands[0].handler({ rawInput: 'approve', agent: {} })
+    const approved = await commands[0].handler({ rawInput: 'approve', agent })
     assert.equal(approved.kind, 'success')
-    assert.match((await commands[0].handler({ rawInput: '', agent: {} })).text, /执行/)
+    assert.match((await commands[0].handler({ rawInput: '', agent })).text, /执行/)
 
     // 没配整体检查时，自检要说一句「收尾少一层」。
-    const doctor = await commands[0].handler({ rawInput: 'doctor', agent: {} })
+    const doctor = await commands[0].handler({ rawInput: 'doctor', agent })
     assert.match(doctor.text, /收尾少一层/)
   } finally {
     workspace.cleanup()
@@ -184,22 +207,22 @@ test('/manager approve 走用户路径，批准后阶段变成执行', async () 
 test('/manager reject 驳回后回到规划，并记下理由', async () => {
   const workspace = emptyWorkspace()
   try {
-    const { tools, commands } = install(workspace.dir)
+    const { tools, commands, agent } = await installArmed(workspace.dir)
     await tools
       .find((tool) => tool.name === 'manager_start')
-      .execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent: {} })
+      .execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
     await tools
       .find((tool) => tool.name === 'manager_plan')
-      .execute({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] }, { agent: {} })
+      .execute({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] }, { agent })
 
     const rejected = await commands[0].handler({
       rawInput: 'reject 第二部分太粗',
-      agent: {},
+      agent,
     })
 
     assert.equal(rejected.kind, 'success')
 
-    const status = await commands[0].handler({ rawInput: '', agent: {} })
+    const status = await commands[0].handler({ rawInput: '', agent })
     assert.match(status.text, /规划/)
     assert.match(status.text, /第二部分太粗/)
   } finally {
@@ -210,25 +233,25 @@ test('/manager reject 驳回后回到规划，并记下理由', async () => {
 test('计划里的来源必须真的存在，写错编号会被拒', async () => {
   const workspace = emptyWorkspace()
   try {
-    const { tools } = install(workspace.dir)
+    const { tools, agent } = await installArmed(workspace.dir)
     const start = tools.find((tool) => tool.name === 'manager_start')
     const plan = tools.find((tool) => tool.name === 'manager_plan')
 
-    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent: {} })
+    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
 
     mkdirSync(join(workspace.dir, '.scratch', 'demo', 'issues'), { recursive: true })
     writeFileSync(join(workspace.dir, '.scratch', 'demo', 'issues', '03-do-thing.md'), '# 03\n')
 
     await plan.execute(
       { parts: [{ title: '甲', origin: '03', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
-      { agent: {} },
+      { agent },
     )
 
     await assert.rejects(
       () =>
         plan.execute(
           { parts: [{ title: '乙', origin: '99', files: ['b.js'], evidence: 'test', covers: ['AC-1'] }] },
-          { agent: {} },
+          { agent },
         ),
       /99/,
     )
@@ -240,19 +263,19 @@ test('计划里的来源必须真的存在，写错编号会被拒', async () =>
 test('多个项目时用 @项目名 指定，驳回不会因为「有多个项目」而变成死路', async () => {
   const workspace = emptyWorkspace()
   try {
-    const { tools, commands } = install(workspace.dir)
+    const { tools, commands, agent } = await installArmed(workspace.dir)
     const start = tools.find((tool) => tool.name === 'manager_start')
     const plan = tools.find((tool) => tool.name === 'manager_plan')
 
     for (const name of ['one', 'two']) {
-      await start.execute({ name, goal: '做点事', acceptance: checked(['一条']) }, { agent: {} })
+      await start.execute({ name, goal: '做点事', acceptance: checked(['一条']) }, { agent })
       await plan.execute(
         { project: name, parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
-        { agent: {} },
+        { agent },
       )
     }
 
-    const result = await commands[0].handler({ rawInput: 'reject @two 太粗了', agent: {} })
+    const result = await commands[0].handler({ rawInput: 'reject @two 太粗了', agent })
 
     assert.equal(result.kind, 'success', result.text)
   } finally {
@@ -263,13 +286,13 @@ test('多个项目时用 @项目名 指定，驳回不会因为「有多个项�
 test('查询阻塞报告时「没有阻塞」是正常结果，不是错误', async () => {
   const workspace = emptyWorkspace()
   try {
-    const { tools } = install(workspace.dir)
+    const { tools, agent } = await installArmed(workspace.dir)
     const start = tools.find((tool) => tool.name === 'manager_start')
     const block = tools.find((tool) => tool.name === 'manager_block')
 
-    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent: {} })
+    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
 
-    const result = await block.execute({ project: 'demo' }, { agent: {} })
+    const result = await block.execute({ project: 'demo' }, { agent })
 
     assert.match(result?.content?.[0]?.text ?? JSON.stringify(result), /没有部分处于阻塞/)
   } finally {
@@ -280,23 +303,23 @@ test('查询阻塞报告时「没有阻塞」是正常结果，不是错误', as
 test('没有子对话能力时：规划照常，派分直接说明跑不了', async () => {
   const workspace = emptyWorkspace()
   try {
-    const { tools, commands } = install(workspace.dir)
+    const { tools, commands, agent } = await installArmed(workspace.dir)
     const start = tools.find((tool) => tool.name === 'manager_start')
     const plan = tools.find((tool) => tool.name === 'manager_plan')
     const run = tools.find((tool) => tool.name === 'manager_run')
 
     // install 的假 ctx 没有 subagents：这就是「本环境没有子对话能力」。
-    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent: {} })
+    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
     await plan.execute(
       { parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
-      { agent: {} },
+      { agent },
     )
-    await commands[0].handler({ rawInput: 'approve', agent: {} })
+    await commands[0].handler({ rawInput: 'approve', agent })
 
-    await assert.rejects(() => run.execute({}, { agent: {} }), /子对话能力/)
+    await assert.rejects(() => run.execute({}, { agent }), /子对话能力/)
 
     // 规划与看状态都还在。
-    const status = await commands[0].handler({ rawInput: '', agent: {} })
+    const status = await commands[0].handler({ rawInput: '', agent })
     assert.match(status.text, /demo/)
   } finally {
     workspace.cleanup()
@@ -344,17 +367,21 @@ test('技能注册抛错不会把整个插件拖下水', () => {
   }
 })
 
-test('/manager doctor 在没有项目时也能跑，并报出能力与结论', async () => {  const workspace = emptyWorkspace()
+test('/manager doctor 在没有项目时也能跑，并报出能力、结论与武装状态', async () => {
+  const workspace = emptyWorkspace()
   try {
     const { commands } = install(workspace.dir)
+    const agent = fakeAgent()
 
-    const result = await commands[0].handler({ rawInput: 'doctor', agent: {} })
+    // doctor 自己也是 /manager 的一次调用：跑完这个会话就武装了，所以要报「已武装」。
+    const result = await commands[0].handler({ rawInput: 'doctor', agent })
 
     assert.equal(result.kind, 'success', result.text)
     assert.match(result.text, /manager 自检/)
     assert.match(result.text, /DSH 版本/)
     assert.match(result.text, /能力：/)
     assert.match(result.text, /结论：/)
+    assert.match(result.text, /会话武装：本会话已武装/)
   } finally {
     workspace.cleanup()
   }

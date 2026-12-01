@@ -12,12 +12,14 @@ import { registerCommand } from './lib/command.js'
 import {
   bootstrap,
   childRunner,
+  createSessionArming,
   doctorReport,
   originChecker,
   readWorkspaceFile,
   registerFlowSkills,
   registerPanelRoutes,
   snapshotter,
+  workspaceProjects,
   writeProjectLog,
 } from './lib/host.js'
 import { createProjectState } from './lib/project-state.js'
@@ -53,11 +55,16 @@ export function apply(ctx, config) {
   const snapshotMode = readSnapshotMode(config)
   const evidenceTypes = readEvidenceTypes(config)
 
+  // 会话武装的表跟着这次加载走：插件重新加载 / DSH 重启后，会话要重新 `/manager`。
+  // 它只被 `/manager` 与工具的执行入口使用 —— 面板路由不经过它。
+  const arming = createSessionArming()
+
   registerFlowSkills(ctx)
   registerPanelRoutes(ctx, stateAt)
 
   /** 自检要把当前配置带进去，所以在这里把配置绑上，装配本身在 lib/host.js。 */
-  const reportDoctor = (ctxRef, agent) => doctorReport(ctxRef, agent, { snapshotMode, evidenceTypes })
+  const reportDoctor = (ctxRef, agent) =>
+    doctorReport(ctxRef, agent, { snapshotMode, evidenceTypes, arming })
 
   /** 每次调用都按它所在会话的工作区解析状态目录，状态天然跟随会话。 */
   async function stateFor(agent) {
@@ -108,7 +115,13 @@ export function apply(ctx, config) {
   registerTools({
     ctx,
     stateFor,
-    deps: { commandName: COMMAND_NAME, evidenceTypes },
+    deps: {
+      commandName: COMMAND_NAME,
+      evidenceTypes,
+      arming,
+      // 未武装时的拒绝文案要点名这个工作区已有的项目，让用户照着就能跑。
+      listProjects: (agent) => workspaceProjects(ctx, agent),
+    },
   })
   registerCommand({
     ctx,
@@ -117,6 +130,7 @@ export function apply(ctx, config) {
       doctorReport: reportDoctor,
       bootstrap,
       commandName: COMMAND_NAME,
+      arming,
     },
   })
 }

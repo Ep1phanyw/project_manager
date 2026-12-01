@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { BLOCK_CONDITION_VALUES, CONDITION_LABELS, REPORT_STATUSES, checkReport } from '../lib/report-rules.js'
 import { RECORD_STATUS } from '../lib/records.js'
 import { FLOW } from '../lib/skills.js'
-import { registerTools } from '../lib/tool-defs.js'
+import { registerTools, unarmedText } from '../lib/tool-defs.js'
 
 /**
  * 工具 schema 是模型看到的**契约**：字段漏了，模型就写不进那个参数
@@ -25,6 +25,9 @@ function registered(overrides = {}) {
     deps: {
       commandName: 'manager',
       evidenceTypes: ['test', 'build'],
+      // 默认按「已武装」注册：这一组用例看的是 schema 与工具本身的契约。
+      arming: { isArmed: () => true },
+      listProjects: async () => [],
       ...overrides,
     },
   })
@@ -135,5 +138,80 @@ test('流程技能工具只收随包分发的三个名字', () => {
   assert.deepEqual(
     flow.parameters.properties.name.enum,
     FLOW.map((skill) => skill.name),
+  )
+})
+
+/**
+ * 会话武装：没跑过 /manager 的会话里，插件工具一律拒绝。
+ *
+ * 文案是模型看到的契约：说清先跑 /manager、点名工作区里已有的项目、说明面板不受限。
+ */
+test('未武装的拒绝文案：先跑 /manager、点名已有项目、面板不受限', () => {
+  const withProjects = unarmedText('manager', ['demo', 'another'])
+  assert.match(withProjects, /先在本会话运行 \/manager/)
+  assert.match(withProjects, /这个工作区已有项目：demo、another/)
+  assert.match(withProjects, /面板/)
+
+  const empty = unarmedText('manager', [])
+  assert.match(empty, /先在本会话运行 \/manager/)
+  assert.match(empty, /这个工作区还没有项目/)
+})
+
+test('没跑过 /manager 的会话里，七个工具全被拒', async () => {
+  const list = registered({
+    arming: { isArmed: () => false },
+    listProjects: async () => ['demo', 'another'],
+  })
+  const exec = { agent: { id: 'unarmed-session' } }
+
+  assert.equal(list.length, 7)
+  for (const definition of list) {
+    await assert.rejects(
+      () => definition.execute({}, exec),
+      (error) => {
+        assert.match(
+          error.message,
+          /先在本会话运行 \/manager/,
+          `${definition.name} 被拒时要说清先跑 /manager`,
+        )
+        assert.match(
+          error.message,
+          /demo、another/,
+          `${definition.name} 被拒时要点名工作区里已有的项目`,
+        )
+        return true
+      },
+    )
+  }
+})
+
+test('没有会话 id 的调用一律按未武装处理：宁可拒绝，不要凭空放行', async () => {
+  const list = registered({ arming: { isArmed: (agent) => Boolean(agent?.id) } })
+  const flow = list.find((item) => item.name === 'manager_flow_skill')
+
+  await assert.rejects(() => flow.execute({ name: 'wayfinder' }, { agent: {} }), /先在本会话运行/)
+  await assert.rejects(() => flow.execute({ name: 'wayfinder' }, {}), /先在本会话运行/)
+})
+
+test('武装过的那一个会话照常能调工具：闸门只挡未武装的会话', async () => {
+  const flow = registered().find((item) => item.name === 'manager_flow_skill')
+
+  const result = await flow.execute({ name: 'wayfinder' }, { agent: { id: 'armed-session' } })
+
+  assert.equal(result.ok, true)
+  assert.ok(result.text.length > 100, '武装之后要真的拿得到技能正文')
+})
+
+test('少接会话武装就拒绝注册工具 —— 否则「没跑 /manager 也能用」会悄悄回来', () => {
+  const ctx = { effect: (fn) => fn(), tools: { register: () => {} } }
+
+  assert.throws(
+    () =>
+      registerTools({
+        ctx,
+        stateFor: () => ({}),
+        deps: { commandName: 'manager', evidenceTypes: ['test'] },
+      }),
+    /会话武装/,
   )
 })
