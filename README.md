@@ -227,7 +227,7 @@
 | `lib/migrate.js`、`lib/fingerprint.js`、`lib/workspace.js`、`lib/git.js`、`lib/skills.js` | 旧格式迁移、契约指纹、工作区调查、越界检查、随包技能 |
 | `skills/` | 随包分发的三个上游技能 |
 | `docs/adr/`、`docs/agents/`、`docs/state-files.md` | 决定记录、仓库约定、状态文件格式 |
-| `test/` | 467 条测试，一个 `node test/run.js` 跑完 |
+| `test/` | 468 条测试，一个 `node test/run.js` 跑完 |
 | `.github/workflows/ci.yml` | Node 22 与 24 上的三项检查 |
 
 </details>

@@ -1,13 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import {
-  canDispatch,
-  canRunParts,
-  describeCapabilities,
-  detectCapabilities,
-  missingConsequences,
-} from '../lib/capabilities.js'
+import { canDispatch, describeCapabilities, detectCapabilities } from '../lib/capabilities.js'
 
 test('四项能力逐项报在不在，缺的给出后果', () => {
   const report = describeCapabilities(['commands', 'tools', 'workingDirectory'])
@@ -30,15 +24,8 @@ test('缺硬能力与缺软能力区分得开', () => {
   const report = describeCapabilities(['tools', 'workingDirectory'])
 
   assert.equal(report.every((item) => item.hard || item.present === false), true)
-  assert.equal(canRunParts(report), false)
-  assert.deepEqual(missingConsequences(report), ['没有 /manager 命令', '能规划、能看状态，但派分跑不了'])
-})
-
-test('子对话在的时候可以派分', () => {
-  const report = describeCapabilities(new Set(['commands', 'tools', 'workingDirectory', 'subagents']))
-
-  assert.equal(canRunParts(report), true)
-  assert.deepEqual(missingConsequences(report), [])
+  // 派分能力由 canDispatch 从宿主上下文判定（见下面三条），这里只核对清单形状。
+  assert.equal(report.find((item) => item.name === 'subagents').present, false)
 })
 
 test('从宿主上下文探测：三项硬能力齐了、没有 get 就是没有子对话', () => {

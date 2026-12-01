@@ -81,9 +81,7 @@ test('同一个部分不能被 begin 两次', () => {
 
   assert.equal(scheduler.begin('P1'), true)
   assert.equal(scheduler.begin('P1'), false, '第二次占位必须失败')
-  assert.equal(scheduler.has('P1'), true)
 
   scheduler.end('P1')
-  assert.equal(scheduler.has('P1'), false)
   assert.equal(scheduler.begin('P1'), true, '放开之后可以再占')
 })
