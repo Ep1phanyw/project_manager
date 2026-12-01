@@ -100,7 +100,7 @@
 
 **为什么注册两份**：技能目录里同名是「先注册者赢」。你本机若已装过同名技能（尤其它们标着 `disable-model-invocation: true`），插件用原名注册的那份就永远抢不到。带前缀的别名不会撞车，所以在任何机器上都可用；`/manager` 的流程指令指的就是别名。两者的正文来源一致：**本地优先**（`~/.agents/skills/`），本地没有才用包里那份。
 
-这三个技能的作者是 **Matt Pocock**（<https://github.com/mattpocock/skills>，MIT，`Copyright (c) 2026 Matt Pocock`）。正文**逐字未改**地随包分发，完整声明见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)；本插件自己的许可见 [`LICENSE`](LICENSE)。
+这三个技能的作者是 **Matt Pocock**（<https://github.com/mattpocock/skills>，MIT，`Copyright (c) 2026 Matt Pocock`）。随包分发的是**改写版**：去掉了 `disable-model-invocation`，issue tracker 那一段换成了本仓库自己的约定，`grill-with-docs` 的正文也有改动。改了哪几处逐条列在 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)；本插件自己的许可见 [`LICENSE`](LICENSE)。
 
 ## 一次项目怎么转起来
 
@@ -227,7 +227,7 @@
 | `lib/migrate.js`、`lib/fingerprint.js`、`lib/workspace.js`、`lib/git.js`、`lib/skills.js` | 旧格式迁移、契约指纹、工作区调查、越界检查、随包技能 |
 | `skills/` | 随包分发的三个上游技能 |
 | `docs/adr/`、`docs/agents/`、`docs/state-files.md` | 决定记录、仓库约定、状态文件格式 |
-| `test/` | 468 条测试，一个 `node test/run.js` 跑完 |
+| `test/` | 470 条测试，一个 `node test/run.js` 跑完 |
 | `.github/workflows/ci.yml` | Node 22 与 24 上的三项检查 |
 
 </details>
