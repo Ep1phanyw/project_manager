@@ -1,8 +1,9 @@
 /**
  * dsh-project-manager-plugin — 项目编排插件的宿主半侧入口。
  *
- * 这里只做三件事：注册命令与工具、写它们的 schema、把会话接到状态机上。
- * 跟 DSH 打交道的平台适配器全在 `lib/host.js`；状态机在 `lib/project-state.js`。
+ * 这里只做接线：注册命令与工具、把会话接到状态机上。
+ * 工具的名字、schema 与回话在 `lib/tool-defs.js`，`/manager` 的关键字分派在
+ * `lib/command.js`，平台适配器全在 `lib/host.js`；状态机在 `lib/project-state.js`。
  */
 
 import { join } from 'node:path'
@@ -21,7 +22,7 @@ import {
 } from './lib/host.js'
 import { createProjectState } from './lib/project-state.js'
 import { createFsStore } from './lib/store.js'
-import { TOOL_FLOW_SKILL, registerTools } from './lib/tool-defs.js'
+import { registerTools } from './lib/tool-defs.js'
 
 import { readEvidenceTypes, readParallelLimit, readPreRun, readSnapshotMode } from './lib/config.js'
 import { describeCapabilities, detectCapabilities, subagentsOf } from './lib/capabilities.js'
@@ -78,6 +79,7 @@ export function apply(ctx, config) {
       capabilities: [
         ...describeCapabilities(available).map((item) => ({
           name: item.name,
+          hard: item.hard,
           ok: item.present,
           note: item.consequence,
         })),
@@ -167,7 +169,6 @@ export function apply(ctx, config) {
       doctorReport,
       bootstrap,
       commandName: COMMAND_NAME,
-      toolFlowSkill: TOOL_FLOW_SKILL,
     },
   })
 }

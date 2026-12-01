@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { BLOCK_CONDITIONS, REPORT_STATUSES } from '../lib/report-rules.js'
+import { BLOCK_CONDITION_VALUES, CONDITION_LABELS, REPORT_STATUSES, checkReport } from '../lib/report-rules.js'
+import { RECORD_STATUS } from '../lib/records.js'
 import { FLOW } from '../lib/skills.js'
 import { registerTools } from '../lib/tool-defs.js'
 
@@ -96,8 +97,36 @@ test('阻塞情形与回报状态都从常量生成，schema 不会自己另写�
   const block = registered().find((item) => item.name === 'manager_block')
   const condition = block.parameters.properties.condition
 
-  assert.deepEqual(condition.enum, Object.keys(BLOCK_CONDITIONS))
+  assert.deepEqual(condition.enum, [...BLOCK_CONDITION_VALUES])
   assert.deepEqual(REPORT_STATUSES.length > 0, true)
+})
+
+test('schema 发出去的每个阻塞情形，校验真的收得下', () => {
+  const block = registered().find((item) => item.name === 'manager_block')
+  const advertised = block.parameters.properties.condition.enum
+
+  // 模型只看得见 schema。以前这里发的是 BLOCK_CONDITIONS 的**键**（missingUserInput），
+  // 而校验认的是**值**（missing-user-input）—— 照着 schema 填反而被判「没说清是哪一种」。
+  const part = { id: 'P1', evidence: 'test' }
+  const project = {
+    records: [
+      { partId: 'P1', status: RECORD_STATUS.returned, summary: '未通过：AC-1', checks: [] },
+      { partId: 'P1', status: RECORD_STATUS.returned, summary: '未通过：AC-1', checks: [] },
+    ],
+  }
+
+  for (const condition of advertised) {
+    const report = {
+      status: RECORD_STATUS.blocked,
+      summary: '卡住了',
+      evidence: ['test：node --test 失败'],
+      blockedCondition: condition,
+      blockedReason: '需要你确认一下验收标准',
+    }
+
+    assert.equal(checkReport(report, part, project), '', `schema 发了校验不认的值：${condition}`)
+    assert.equal(typeof CONDITION_LABELS[condition], 'string', `这个值没有给人看的标签：${condition}`)
+  }
 })
 
 test('流程技能工具只收随包分发的三个名字', () => {

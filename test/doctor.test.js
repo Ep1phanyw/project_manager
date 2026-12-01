@@ -56,8 +56,8 @@ test('报告里逐项列出能力，缺的标出来并给结论', () => {
     workspace: 'D:\\demo',
     projects: ['pomodoro'],
     capabilities: [
-      { name: 'commands.register', ok: true },
-      { name: 'subagents.startActivation', ok: false, note: '服务不在' },
+      { name: 'commands.register', ok: true, hard: true },
+      { name: 'subagents.startActivation', ok: false, hard: false, note: '服务不在' },
     ],
     config: { snapshot: 'files', evidenceTypes: ['test', 'build'] },
     git: { ok: true, note: 'git version 2.50.0' },
@@ -74,6 +74,25 @@ test('报告里逐项列出能力，缺的标出来并给结论', () => {
   assert.match(text, /被本机同名技能盖住：grill-with-docs/)
   assert.match(text, /结论：缺子对话能力/)
   assert.match(text, /本环境跑不了项目/)
+})
+
+test('状态目录按平台拼路径，不是写死的反斜杠', () => {
+  const workspace = join('repo', 'demo')
+
+  const text = formatDoctorReport({
+    version: '0.2.3-alpha.2',
+    expected: '',
+    workspace,
+    projects: [],
+    capabilities: [],
+    config: { snapshot: 'files', evidenceTypes: ['test'] },
+    git: { ok: true, note: '' },
+    skills: { original: [], alias: [], shadowed: [] },
+  })
+
+  // 以前这里写死的是 `${workspace}\\.scratch`：Windows 上碰巧对，CI 是 Linux，
+  // 会打出 /repo/demo\.scratch。用 join 拼，平台怎么分隔就怎么显示。
+  assert.ok(text.includes(`状态目录：${join(workspace, '.scratch')}`), text)
 })
 
 test('没验证过的版本如实说：按能力探测跑', () => {
