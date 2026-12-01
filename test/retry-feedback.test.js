@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { REVIEW } from './world.js'
+import { REVIEW, approved } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -46,6 +46,134 @@ function scenario(failing = ['check-a']) {
 
   return { store, state, control, prompts }
 }
+
+const PENDING = {
+  ok: true,
+  report: {
+    status: 'needs-user-verification',
+    summary: '界面改好了，请看一眼',
+    evidence: ['artifact：/tmp/login.png'],
+  },
+}
+
+const REASON = '按钮太小，改大一点'
+
+/** 派分 → 子对话报待确认 → 用户打回 → 重派：这一段就是打回理由回传的主路径。 */
+function declineScenario({ parts, acceptance } = {}) {
+  const prompts = []
+  const built = approved({
+    acceptance: acceptance ?? TWO,
+    parts: parts ?? [
+      { title: '做界面', files: ['src/ui.js'], evidence: 'test', covers: ['AC-1', 'AC-2'] },
+    ],
+    runChild: async (task) => {
+      prompts.push(task.prompt)
+      return PENDING
+    },
+  })
+
+  return { ...built, prompts }
+}
+
+test('重派提示词里带着用户打回的原话', async () => {
+  const { state, prompts } = declineScenario()
+
+  await state.dispatchNext()
+  const declined = state.declinePart({ by: 'user', part: 'P1', reason: REASON })
+  assert.equal(declined.ok, true, declined.problem)
+
+  await state.dispatchNext()
+
+  assert.doesNotMatch(prompts[0], /上一轮用户打回/)
+  assert.match(prompts[1], /上一轮用户打回，原话：按钮太小，改大一点/)
+})
+
+test('没有打回记录时不多出那一段', async () => {
+  const { state, prompts } = scenario()
+
+  await state.dispatchNext()
+  state.verifyPart({ part: 'P1' })
+  await state.dispatchNext()
+
+  assert.match(prompts[1], /上一轮这里没过/)
+  assert.doesNotMatch(prompts[1], /上一轮用户打回/)
+})
+
+test('打回原话与检查没过的明细并列出现，不互相覆盖', async () => {
+  const mixed = [
+    { text: '甲能跑', check: { kind: 'command', command: 'check-a', expectExit: 0, allowEmptyOutput: true } },
+    { text: '风格对', check: { kind: 'judgement' } },
+  ]
+  const control = { failing: new Set(['check-a']) }
+  const prompts = []
+
+  const { state } = approved({
+    acceptance: mixed,
+    parts: [
+      { title: '一起做', files: ['src/both.js'], evidence: 'test', covers: ['AC-1', 'AC-2'] },
+    ],
+    runCommand: (command) => ({
+      code: control.failing.has(command) ? 1 : 0,
+      output: control.failing.has(command) ? `${command} 断言失败` : 'ok',
+    }),
+    runChild: async (task) => {
+      prompts.push(task.prompt)
+      return DONE
+    },
+  })
+
+  await state.dispatchNext()
+  state.verifyPart({ part: 'P1' }) // 第 1 轮：命令检查没过 → 打回
+
+  control.failing = new Set()
+  await state.dispatchNext()
+  const pending = state.verifyPart({ part: 'P1' }) // 第 2 轮：检查全过，但覆盖判断型 → 待确认
+  assert.equal(pending.ok, true, pending.problem)
+  assert.equal(pending.verdict, 'needs-user-verification')
+
+  const declined = state.declinePart({ by: 'user', part: 'P1', reason: '风格还是不对' })
+  assert.equal(declined.ok, true, declined.problem)
+
+  await state.dispatchNext()
+
+  assert.match(prompts[2], /上一轮这里没过/)
+  assert.match(prompts[2], /AC-1：命令 check-a → 退出码 1/)
+  assert.match(prompts[2], /上一轮用户打回，原话：风格还是不对/)
+})
+
+test('打回原话只带给被打回的那个部分', async () => {
+  const { state, prompts } = declineScenario({
+    acceptance: [TWO[0]],
+    parts: [
+      { title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] },
+      { title: '乙', files: ['b.js'], evidence: 'test', covers: ['AC-1'] },
+    ],
+  })
+
+  await state.dispatchNext()
+  state.declinePart({ by: 'user', part: 'P1', reason: REASON })
+  await state.dispatchNext()
+  assert.match(prompts[1], /上一轮用户打回，原话：按钮太小，改大一点/)
+
+  // P1 重派时仍报待确认，这里直接确认它，再派 P2。
+  state.confirmPart({ by: 'user', part: 'P1' })
+  await state.dispatchNext()
+
+  assert.match(prompts[2], /部分编号：P2/)
+  assert.doesNotMatch(prompts[2], /上一轮用户打回/)
+})
+
+test('打回理由仍落在记录的「### 理由」里：没有为提示词另加状态字段', async () => {
+  const { store, state } = declineScenario()
+
+  await state.dispatchNext()
+  state.declinePart({ by: 'user', part: 'P1', reason: REASON })
+
+  const raw = store.read('demo').parts
+  assert.match(raw, /- 状态：declined/)
+  assert.match(raw, /### 理由/)
+  assert.match(raw, /按钮太小，改大一点/)
+})
 
 test('下一次派分的任务描述里带着上一轮没过的地方与原始输出', async () => {
   const { state, prompts } = scenario()
