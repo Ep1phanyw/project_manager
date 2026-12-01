@@ -5,10 +5,13 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 ## Conventions
 
 - One feature per directory: `.scratch/<feature-slug>/`
+- An effort too big for one session starts with a **wayfinding map** at `.scratch/<feature-slug>/map.md` plus one **decision ticket** per open decision at `.scratch/<feature-slug>/decisions/<NN>-<slug>.md` (see Wayfinding operations below)
 - The spec is `.scratch/<feature-slug>/spec.md`
 - Implementation issues are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`, never a single combined tickets file
 - Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
+
+Map, spec and implementation issues share the effort directory: decisions in `decisions/`, the spec at `spec.md`, implementation issues in `issues/`. Each directory numbers from `01` on its own, so the two numbering spaces never collide.
 
 ## Status values for implementation tickets
 
@@ -33,11 +36,14 @@ Read the file at the referenced path. The user will normally pass the path or th
 
 ## Wayfinding operations
 
-Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
+Used by `/wayfinder`. The **map** is one file; each **decision ticket** is a child file beside it.
 
-- **Map**: `.scratch/<effort>/map.md` (the Notes / Decisions-so-far / Fog body).
-- **Child ticket**: `.scratch/<effort>/issues/NN-<slug>.md`, numbered from `01`, with the question in the body. A `Type:` line records the ticket type (`research`/`prototype`/`grilling`/`task`); a `Status:` line records `claimed`/`resolved`.
-- **Blocking**: a `Blocked by: NN, NN` line near the top. A ticket is unblocked when every file it lists is `resolved`.
-- **Frontier**: scan `.scratch/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
-- **Claim**: set `Status: claimed` and save before any work.
-- **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+- **Map**: `.scratch/<effort>/map.md` — the Notes / Decisions-so-far / Fog body. One map per effort.
+- **Decision ticket**: `.scratch/<effort>/decisions/<NN>-<slug>.md`, numbered from `01` in dependency order (blockers first). The question goes in the body; the answer is appended on resolution.
+- **Type**: a `Type:` line near the top records how the ticket gets resolved — `grilling`, `research`, `prototype`, or `task`.
+- **Status**: a `Status:` line records `open` / `claimed` / `resolved`.
+- **Blocking**: a `Blocked by: NN, NN` line near the top; a ticket with no blockers says `Blocked by: none`. A ticket is unblocked when every ticket it lists is `resolved`.
+- **Frontier**: scan `.scratch/<effort>/decisions/` for tickets whose `Status:` is `open`, that are unblocked and unclaimed; lowest number first.
+- **Claim**: set the ticket's `Status:` to `claimed` and save it **before any work**, so a concurrent session skips it.
+- **Resolve**: append the answer under a `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+- **Research tickets**: no `research/<name>` branch and no PR — the conclusion is written into the ticket's `## Answer` only.
