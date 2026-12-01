@@ -288,15 +288,80 @@ test('解除卡住：没有打回动作，写说明是必填的；多个候选�
   assert.match(many.text, /一个/)
 })
 
-test('没有裁决，或状态自相矛盾时：不给按钮', () => {
+test('多块活同时等确认：一块一张卡，每张各自确认 / 打回，partId 跟着走', () => {
+  const detail = {
+    decision: {
+      kind: 'confirm-part',
+      candidates: [
+        { partId: 'P1', title: '做登录页', summary: '看眼 P1', evidence: ['docs/1.png'] },
+        { partId: 'P2', title: '写文档', summary: '看眼 P2', evidence: ['docs/2.png'] },
+      ],
+      actions: {
+        yes: { action: 'confirmPart' },
+        no: { action: 'declinePart', requiresReason: true },
+      },
+    },
+  }
+
+  const spec = pure.gateSpec(detail)
+  assert.equal(spec.kind, 'confirm-part')
+  assert.equal(spec.cards.length, 2)
+  assert.deepEqual(
+    spec.cards.map((card) => [card.partId, card.yes, card.no]),
+    [
+      [
+        'P1',
+        { action: 'confirmPart', partId: 'P1' },
+        { action: 'declinePart', partId: 'P1', requiresReason: true },
+      ],
+      [
+        'P2',
+        { action: 'confirmPart', partId: 'P2' },
+        { action: 'declinePart', partId: 'P2', requiresReason: true },
+      ],
+    ],
+  )
+  assert.match(spec.title, /2 块/)
+
+  // 画出来：顶部一张 + 每块活一张，每张卡各自「确认完成」「打回」；
+  // 点一下带的是那张卡的 partId，浏览器不替宿主挑一个。
+  const submitted = []
+  const gate = {
+    mode: 'idle',
+    reason: '',
+    busy: false,
+    result: null,
+    setMode: noop,
+    setReason: noop,
+    submit: (action, key) => submitted.push([action, key]),
+  }
+  const tree = pure.renderGate(detail, gate)
+  const cards = findAll(tree, (node) => node.props && node.props.className === 'pp-card pp-gate')
+  assert.equal(cards.length, 3, '顶部一张 + 每块活一张')
+
+  const buttons = findAll(tree, (node) => node.type === 'button')
+  assert.deepEqual(
+    buttons.map((node) => textOf(node)),
+    ['确认完成', '打回', '确认完成', '打回'],
+  )
+
+  buttons[1].props.onClick()
+  buttons[2].props.onClick()
+  assert.deepEqual(submitted, [
+    [{ action: 'declinePart', partId: 'P1', requiresReason: true }, spec.key],
+    [{ action: 'confirmPart', partId: 'P2' }, spec.key],
+  ])
+})
+
+test('没有裁决，或宿主只给了问题不给动作时：不给按钮', () => {
   assert.equal(pure.gateSpec({ decision: { kind: null, alsoWaiting: 0 } }), null)
   assert.equal(pure.gateSpec({ decision: null }), null)
 
   const broken = pure.gateSpec({
-    decision: { kind: null, problem: '记录里同时有多个部分在等确认（P1、P2）' },
+    decision: { kind: null, problem: '部分记录读不出来：第 3 行认不出来' },
   })
   assert.equal(broken.only, true)
-  assert.match(broken.text, /多个部分在等确认/)
+  assert.match(broken.text, /读不出来/)
   assert.equal(broken.yes, undefined)
 })
 
@@ -310,7 +375,7 @@ test('这一版不认识的裁决：也给一张看得见的卡，不静默消�
   assert.match(spec.text, /以后新加的/)
 })
 
-test('没有裁决、或状态坏了但没给出问题：不给卡', () => {
+test('没有裁决、或宿主也没给出问题：不给卡', () => {
   assert.equal(pure.gateSpec({ decision: null }), null)
   assert.equal(pure.gateSpec({ decision: { kind: null, problem: '' } }), null)
 })

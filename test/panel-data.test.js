@@ -5,7 +5,7 @@ import { projectDetail } from '../lib/panel-data.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked, judged } from './fixtures.js'
-import { REVIEW } from './world.js'
+import { REVIEW, writeRecords } from './world.js'
 
 function approvedProject(report = null) {
   const store = memoryStore()
@@ -83,6 +83,36 @@ test('待确认的部分出现在裁决里，带摘要与证据原文', async ()
     partId: 'P1',
     requiresReason: true,
   })
+})
+
+test('多个部分同时待确认：详情把裁决的候选列表原样带出去，不合并成一句问题', () => {
+  const store = memoryStore()
+  const state = createProjectState({ store, runCommand: () => ({ code: 0, output: 'ok' }) })
+  state.startProject({ name: 'demo', goal: '把登录流程做出来', acceptance: checked(['能登录']) })
+  state.submitPlan({
+    parts: [
+      { title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] },
+      { title: '写文档', files: ['docs/a.md'], evidence: 'artifact', covers: ['AC-1'] },
+    ],
+  })
+  state.approvePlan({ by: 'user' })
+  writeRecords(store, [
+    { partId: 'P1', status: 'needs-user-verification', summary: '看眼 P1', evidence: ['docs/1.png'] },
+    { partId: 'P2', status: 'needs-user-verification', summary: '看眼 P2', evidence: ['docs/2.png'] },
+  ])
+  const { project } = state.status()
+
+  const detail = projectDetail(project)
+
+  assert.equal(detail.decision.kind, 'confirm-part')
+  assert.deepEqual(
+    detail.decision.candidates.map((item) => [item.partId, item.title, item.summary, item.evidence]),
+    [
+      ['P1', '做登录页', '看眼 P1', ['docs/1.png']],
+      ['P2', '写文档', '看眼 P2', ['docs/2.png']],
+    ],
+  )
+  assert.equal(detail.decision.problem, undefined)
 })
 
 test('收尾验收的五种进度由状态机算好，面板原样带出去', () => {

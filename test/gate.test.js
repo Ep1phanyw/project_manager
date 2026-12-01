@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { REVIEW, world } from './world.js'
+import { REVIEW, world, writeRecords } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -367,6 +367,34 @@ test('确认闸门：部分记录/批准/验收标准/契约各有固定理由',
       problem: NOT_APPROVED_OR_RETURNED,
     },
   ])
+})
+
+test('逐部分确认：多个待确认不是坏状态，而是要求指名；带编号只动那一个', () => {
+  const { store, state } = scenario({ parts: TWO_PARTS })
+  // 手写台账用共享的 writeRecords：格式只有 test/world.js:134 一份。
+  writeRecords(store, [
+    { partId: 'P1', status: 'needs-user-verification', summary: '甲好了' },
+    { partId: 'P2', status: 'needs-user-verification', summary: '乙好了' },
+  ])
+
+  // 不带编号：仍然拒绝，但理由从「记录坏了」换成「列出编号、要求指名」。
+  const unnamed = state.confirmPart({ by: 'user' })
+  assert.equal(unnamed.ok, false)
+  assert.equal(
+    unnamed.problem,
+    '有多个部分同时等你确认（P1、P2）：请带上编号一次处理一个，例如 /manager confirm P1 或 /manager decline P1 <理由>',
+  )
+
+  // 带编号：只动指名的那个，闸门其余照旧。
+  assert.equal(state.confirmPart({ by: 'user', part: 'P2' }).ok, true)
+  const after = state.status().project
+  assert.equal(after.partStatus.P2, 'confirmed')
+  assert.equal(after.partStatus.P1, 'needs-user-verification')
+  assert.equal(after.decision.partId, 'P1')
+
+  // 打回的理由照旧必填；不存在的编号明确说没有这个部分。
+  assert.match(state.declinePart({ by: 'user', part: 'P1' }).problem, /打回要给理由/)
+  assert.equal(state.confirmPart({ by: 'user', part: 'P9' }).problem, PART_MISSING.replace('P1', 'P9'))
 })
 
 test('收尾验收闸门：不查部分记录、不查批准，验收标准先于契约', async () => {

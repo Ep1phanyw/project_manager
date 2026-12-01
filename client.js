@@ -1003,9 +1003,32 @@ window.__ModuleLoader__.load({
           : '这块活卡住了，一直交不出去。处理完点「已处理」，写一句怎么处理的就行。'
       }
       if (decision.kind === 'confirm-part') {
+        // 多块活同时等确认：一块一张卡，各自点头或写理由打回，不替用户挑一个。
+        if ((decision.candidates || []).length > 1) {
+          return '这几块活都做完了，材料摊在下面：一块一块看，每块可以「确认完成」，或者写理由「打回」。'
+        }
         return decision.summary || '这块活做完了，材料摊在上面，等你亲眼看一眼。'
       }
       return decision.summary || '最后整体那一遍跑完了，等你点头。'
+    }
+
+    /**
+     * 多块活同时等确认时，每个候选一张卡：卡上的「确认完成」「打回」都带着自己的 partId。
+     * 动作名仍取自宿主给的裁决（`decision.actions`），浏览器只补「处理哪一个」。
+     */
+    function confirmCards(decision) {
+      const actions = decision.actions || {}
+      return (decision.candidates || []).map(function (item) {
+        return {
+          key: item.partId,
+          partId: item.partId,
+          title: '这块活等你确认：' + item.partId + '「' + item.title + '」',
+          summary: item.summary || '',
+          evidence: item.evidence || [],
+          yes: Object.assign({}, actions.yes, { partId: item.partId }),
+          no: Object.assign({}, actions.no, { partId: item.partId }),
+        }
+      })
     }
 
     /** 当前该出现的裁决：宿主算好，这里只翻成一张卡。 */
@@ -1014,7 +1037,7 @@ window.__ModuleLoader__.load({
       if (!decision) return null
       const key = decisionKey(decision)
 
-      // 状态坏了（例如多个部分同时待确认）：照实说，不给按钮让人点一个错的动作。
+      // 宿主给不出一个能点的动作（例如别的读盘问题）：照实说，不给按钮让人点错。
       if (decision.kind === null) {
         return decision.problem
           ? { key: key, title: '等你处理', text: decision.problem, evidence: [], only: true }
@@ -1035,19 +1058,26 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const candidates = decision.candidates || null
+      const many = candidates !== null && candidates.length > 1
       const title =
         decision.kind === 'confirm-part'
-          ? '这块活等你确认：' + decision.partId + '「' + decision.title + '」'
+          ? many
+            ? '这几块活等你确认：一共 ' + candidates.length + ' 块'
+            : '这块活等你确认：' + decision.partId + '「' + decision.title + '」'
           : copy.title
 
       return {
         key: key,
+        kind: decision.kind,
         title: title,
         text: gateText(decision),
         // 同时还有别的事在等：说一句，别让人以为点完这张就没事了。
         alsoWaiting: typeof decision.alsoWaiting === 'number' ? decision.alsoWaiting : 0,
         evidence: decision.evidence || [],
-        candidates: decision.candidates || null,
+        candidates: candidates,
+        // 多块活同时等确认：一块一张卡，各自带着自己的 partId 提交。
+        cards: decision.kind === 'confirm-part' && many ? confirmCards(decision) : null,
         yesLabel: copy.yesLabel,
         noLabel: copy.noLabel,
         yes: decision.actions.yes,
@@ -1135,6 +1165,13 @@ window.__ModuleLoader__.load({
       // 成功/失败的回执只属于提交时那一份裁决：换了裁决就别把旧话挂在新的卡上。
       const result = gate.result !== null && gate.result.key === spec.key ? gate.result : null
       const done = result !== null && result.ok === true
+      const resultNode = result
+        ? h(
+            'p',
+            { className: result.ok ? 'pp-result' : 'pp-result pp-problem' },
+            result.ok ? result.text : plainProblem(result.problem),
+          )
+        : null
 
       // 状态自相矛盾时只把话说清楚，不给按钮。
       if (spec.only === true) {
@@ -1143,6 +1180,68 @@ window.__ModuleLoader__.load({
           { className: 'pp-card pp-gate' },
           h('h2', { className: 'pp-section', style: { marginTop: 0 } }, spec.title),
           h('p', { className: 'pp-text' }, spec.text),
+        )
+      }
+
+      // 多块活同时等确认：一块一张卡，各自「确认完成」「打回」并带着自己的 partId 提交。
+      // 打回理由共用一个输入框：用户一次处理一块，提交完这块就从下一份裁决里消失。
+      if (spec.cards !== null && spec.cards.length > 0) {
+        return h(
+          'div',
+          null,
+          h(
+            'div',
+            { className: 'pp-card pp-gate' },
+            h('h2', { className: 'pp-section', style: { marginTop: 0 } }, spec.title),
+            h('p', { className: 'pp-text' }, spec.text),
+            h('textarea', {
+              className: 'pp-reason',
+              placeholder: '打回理由（点「打回」时必填）：哪里不对、要怎么改',
+              value: gate.reason,
+              onChange: function (event) {
+                gate.setReason(event.target.value)
+              },
+            }),
+            resultNode,
+          ),
+          spec.cards.map(function (card) {
+            return h(
+              'div',
+              { key: card.key, className: 'pp-card pp-gate' },
+              h('h2', { className: 'pp-section', style: { marginTop: 0 } }, card.title),
+              h('p', { className: 'pp-text' }, '摘要：' + (card.summary || '（没写摘要）')),
+              evidenceLines(card.evidence),
+              h(
+                'div',
+                { className: 'pp-actions' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'pp-btn pp-btn-primary',
+                    disabled: gate.busy || done,
+                    onClick: function () {
+                      gate.submit(card.yes, spec.key)
+                    },
+                  },
+                  gate.busy ? '提交中…' : '确认完成',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'pp-btn pp-btn-danger',
+                    // 理由空着也让点：拦不拦、怎么拒由宿主的规则说，它那句原文才显示得出来。
+                    disabled: gate.busy || done,
+                    onClick: function () {
+                      gate.submit(card.no, spec.key)
+                    },
+                  },
+                  '打回',
+                ),
+              ),
+            )
+          }),
         )
       }
 
@@ -1203,13 +1302,7 @@ window.__ModuleLoader__.load({
                   ),
             )
           : renderGateActions(spec, gate, many),
-        result
-          ? h(
-              'p',
-              { className: result.ok ? 'pp-result' : 'pp-result pp-problem' },
-              result.ok ? result.text : plainProblem(result.problem),
-            )
-          : null,
+        resultNode,
       )
     }
 
@@ -1864,6 +1957,7 @@ window.__ModuleLoader__.load({
         detailBelongsTo: detailBelongsTo,
         gateSpec: gateSpec,
         gateText: gateText,
+        renderGate: renderGate,
         waitingLabel: waitingLabel,
         hasWaiting: hasWaiting,
         scanPlan: scanPlan,

@@ -315,6 +315,34 @@ test('确认、收尾验收、打回走同一个裁决入口，身份仍是用�
   assert.equal(calls[2][1].reason, '不行')
 })
 
+test('逐张卡提交：确认也把 partId 原样交给状态机与通知，不带编号时照旧', async () => {
+  const notified = []
+  const { api, calls } = fakeState({
+    notify: (payload) => notified.push(payload),
+    confirm: { ok: true, part: { id: 'P2' } },
+  })
+
+  const confirmed = await gate(api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'confirmPart', part: 'P2' },
+  })
+  assert.equal(confirmed.status, 200)
+  assert.match(confirmed.body.text, /P2/)
+  assert.deepEqual(calls.at(-1), [
+    'confirmPart',
+    { by: 'user', project: 'demo', reason: '', part: 'P2' },
+  ])
+  assert.equal(notified.length, 1)
+  assert.equal(notified[0].action, 'confirmPart')
+  assert.equal(notified[0].part, 'P2')
+
+  // 单候选时浏览器不带 part：路由不替它凭空补一个空 part。
+  const single = await gate(api, {
+    body: { workspace: WORKSPACE, name: 'demo', gate: 'confirmPart' },
+  })
+  assert.equal(single.status, 200)
+  assert.deepEqual(calls.at(-1), ['confirmPart', { by: 'user', project: 'demo', reason: '' }])
+})
+
 test('面板裁决成功之后把「用户刚做了什么」交出去；失败不交', async () => {
   const notified = []
   const { api } = fakeState({ notify: (payload) => notified.push(payload) })

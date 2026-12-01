@@ -6,13 +6,13 @@ import { formatStatus } from '../lib/format.js'
 import { projectDetail } from '../lib/panel-data.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { REVIEW, started as worldStarted } from './world.js'
+// 台账用共享的 writeRecords：手写 parts.md 的格式只有 test/world.js:134 一份。
+import { REVIEW, started as worldStarted, writeRecords } from './world.js'
 import { checked } from './fixtures.js'
 
-const AT = '2026-11-23T06:00:00.000Z'
-
-function machine({ report = null, failing = [], processId = undefined } = {}) {
-  return worldStarted({ report, failing, processId, acceptance: checked(['能登录']) })
+function machine({ report = null, failing = [], processId = undefined, ...rest } = {}) {
+  // 其余注入原样转发（commandName 这类配置别在测试辅助里悄悄丢掉）。
+  return worldStarted({ report, failing, processId, ...rest, acceptance: checked(['能登录']) })
 }
 
 function started(options) {
@@ -39,21 +39,6 @@ function twoParts(options) {
   })
   built.state.approvePlan({ by: 'user' })
   return built
-}
-
-/** 手写一份 parts.md：模拟另一个进程留下的记录，或记录已经自相矛盾。 */
-function writeRecords(store, entries) {
-  const lines = ['# 部分记录', '']
-  for (const entry of entries) {
-    lines.push(`## [${entry.partId}] 第 ${entry.attempt ?? 1} 次 · ${AT}`, '')
-    lines.push(`- 状态：${entry.status}`)
-    if (entry.instance) lines.push(`- 实例：${entry.instance}`)
-    lines.push('')
-    if (entry.summary) {
-      lines.push('### 摘要', '', `  ${entry.summary}`, '')
-    }
-  }
-  store.write('demo', { parts: lines.join('\n') })
 }
 
 // ── 四种裁决 ──────────────────────────────────────────────
@@ -163,21 +148,87 @@ test('别的进程断在半路的在飞，也算等用户处理', () => {
   assert.equal(project.decision.candidates[0].status, 'interrupted')
 })
 
-// ── 状态坏了不猜 ──────────────────────────────────────────
+// ── 多个部分同时待确认：逐条列出，不挑一个 ────────────────
 
-test('多个部分同时待确认时不选一个，而是照实说记录坏了', () => {
-  const { store, state } = twoParts()
-
+/** 两个部分都停在「待确认」：逐部分确认的起点。 */
+function twoPending(options = {}) {
+  const { store, state } = twoParts(options)
   writeRecords(store, [
-    { partId: 'P1', status: 'needs-user-verification', summary: '看眼 P1' },
-    { partId: 'P2', status: 'needs-user-verification', summary: '看眼 P2' },
+    { partId: 'P1', status: 'needs-user-verification', summary: '看眼 P1', evidence: ['docs/1.png'] },
+    { partId: 'P2', status: 'needs-user-verification', summary: '看眼 P2', evidence: ['docs/2.png'] },
   ])
+  return state
+}
+
+test('多个部分同时待确认时，裁决逐条列出候选，材料各带各的', () => {
+  const state = twoPending()
   const { project } = state.status()
 
-  assert.equal(project.decision.kind, null)
-  assert.match(project.decision.problem, /多个部分在等确认/)
-  assert.match(project.decision.problem, /P1、P2/)
-  assert.match(project.decision.problem, /parts\.md/)
+  assert.equal(project.decision.kind, 'confirm-part')
+  assert.deepEqual(
+    project.decision.candidates.map((item) => [item.partId, item.title, item.summary, item.evidence]),
+    [
+      ['P1', '做登录页', '看眼 P1', ['docs/1.png']],
+      ['P2', '写文档', '看眼 P2', ['docs/2.png']],
+    ],
+  )
+  // 不再是「记录坏了」：没有 problem，也没替用户挑一个。
+  assert.equal(project.decision.problem, undefined)
+  assert.equal(project.decision.partId, undefined)
+  assert.deepEqual(project.decision.actions.yes, { action: 'confirmPart' })
+  assert.deepEqual(project.decision.actions.no, { action: 'declinePart', requiresReason: true })
+})
+
+test('逐部分确认：不带编号时要求指名，带编号只动那一个', () => {
+  const state = twoPending()
+
+  const unnamed = state.confirmPart({ by: 'user' })
+  assert.equal(unnamed.ok, false)
+  assert.match(unnamed.problem, /多个部分同时等你确认/)
+  assert.match(unnamed.problem, /P1、P2/)
+  assert.match(unnamed.problem, /编号/)
+
+  assert.equal(state.confirmPart({ by: 'user', part: 'P2' }).ok, true)
+  const after = state.status().project
+  assert.equal(after.partStatus.P2, 'confirmed')
+  assert.equal(after.partStatus.P1, 'needs-user-verification')
+  // 只剩一个在等时，裁决回到旧的扁平形状。
+  assert.equal(after.decision.kind, 'confirm-part')
+  assert.equal(after.decision.partId, 'P1')
+
+  const declined = state.declinePart({ by: 'user', part: 'P1', reason: '按钮太小' })
+  assert.equal(declined.ok, true)
+  assert.equal(state.status().project.partStatus.P1, 'declined')
+})
+
+test('逐部分确认：带不存在的编号时明确说计划里没有这个部分', () => {
+  const state = twoPending()
+
+  for (const result of [
+    state.confirmPart({ by: 'user', part: 'P9' }),
+    state.declinePart({ by: 'user', part: 'P9', reason: '不对' }),
+  ]) {
+    assert.equal(result.ok, false)
+    assert.match(result.problem, /计划里没有部分「P9」/)
+  }
+  // 编号认错不会顺手确认别的部分。
+  assert.equal(state.status().project.partStatus.P1, 'needs-user-verification')
+  assert.equal(state.status().project.partStatus.P2, 'needs-user-verification')
+})
+
+test('多个待确认的「指名」提示跟着命令名走：状态机与状态文本都不是写死 /manager', () => {
+  const state = twoPending({ commandName: 'boss' })
+
+  // 状态机那句（无编号确认 / 打回的 problem）用项目的命令名。
+  const unnamed = state.confirmPart({ by: 'user' })
+  assert.equal(unnamed.ok, false)
+  assert.match(unnamed.problem, /\/boss confirm P1/)
+  assert.match(unnamed.problem, /\/boss decline P1/)
+
+  // 状态文本印的是同一句，不另造一份文案。
+  const text = formatStatus(state.status().project)
+  assert.match(text, /\/boss confirm P1/)
+  assert.doesNotMatch(text, /\/manager confirm P1/)
 })
 
 // ── 优先级 ────────────────────────────────────────────────
@@ -257,6 +308,22 @@ test('文本与面板 JSON 说的是同一个裁决', async () => {
   assert.match(text, /待你确认/)
   assert.match(text, /看眼界面/)
   assert.match(text, /docs\/a\.png/)
+})
+
+test('文本把多个待确认逐条摊开，并说清要带编号处理', () => {
+  const state = twoPending()
+
+  const text = formatStatus(state.status().project)
+
+  assert.match(text, /待你确认/)
+  assert.match(text, /P1「做登录页」/)
+  assert.match(text, /P2「写文档」/)
+  assert.match(text, /看眼 P1/)
+  assert.match(text, /看眼 P2/)
+  assert.match(text, /编号/)
+  // 多个待确认不再是「记录坏了」。
+  assert.doesNotMatch(text, /这不正常/)
+  assert.doesNotMatch(text, /parts\.md/)
 })
 
 test('文本把卡住的部分也摊开，而不是让项目静默停住', () => {
