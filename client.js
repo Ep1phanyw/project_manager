@@ -24,13 +24,20 @@ window.__ModuleLoader__.load({
     const WORKSPACE_POLL_MS = 5000
 
     const CSS = `
-      .pp-page{height:100%;overflow-y:auto;box-sizing:border-box;padding:28px 32px 48px;
+      .pp-page{height:100%;display:flex;flex-direction:column;box-sizing:border-box;padding:18px 32px 0;
         color:var(--dsw-alias-label-primary,inherit);font:inherit}
-      .pp-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:20px}
+      /* 顶部这一条固定在页面上方：下面内容自己滚，标题与按钮不会跟着滚走。 */
+      .pp-head{flex:0 0 auto;display:flex;flex-direction:column;gap:6px;padding-bottom:12px;
+        border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
+      /* 标题与全部按钮都在左上角：右上角那组窗口按钮盖不到这里。 */
+      .pp-head-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
       .pp-title{margin:0;font-size:18px;font-weight:600;line-height:1.4}
-      .pp-intro{margin:6px 0 0;font-size:13px;line-height:1.6;max-width:56em;
+      .pp-intro{margin:0;font-size:13px;line-height:1.6;max-width:56em;
         color:var(--dsw-alias-label-secondary,inherit)}
-      .pp-controls{display:flex;align-items:center;gap:8px;flex-shrink:0}
+      .pp-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .pp-scroll{flex:1;min-height:0;overflow-y:auto;padding:16px 0 40px}
+      /* 标准 / 活再多也各自成一小块可下滑的区域：不用一路拖到页面底部。 */
+      .pp-scroll-box{max-height:36vh;overflow-y:auto;overscroll-behavior:contain;padding-right:6px}
       .pp-label{display:flex;align-items:center;gap:8px;font-size:12px;
         color:var(--dsw-alias-label-secondary,inherit)}
       .pp-picker{position:relative}
@@ -813,7 +820,10 @@ window.__ModuleLoader__.load({
           { className: 'pp-meta', style: { marginBottom: 8 } },
           '你们说好的条件，一条一条列在下面（插件里管它叫「验收标准」）。',
         ),
-        criteria.map(function (item) {
+        h(
+          'div',
+          { className: 'pp-scroll-box' },
+          criteria.map(function (item) {
           const covering = item.covering.length > 0 ? item.covering.join('、') : '无'
           return h(
             'div',
@@ -833,7 +843,8 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'pp-problem' }, '这条的核对方法刚改过，还没批准：现在活交不出去，也验不了。在下面「更多操作」里点「只批准某条的核对方法」批一下就行。')
               : null,
           )
-        }),
+          }),
+        ),
         retiredCriteria.length > 0
           ? h('p', { className: 'pp-quiet', style: { marginTop: 8 } },
               '不再使用的旧编号（不会被重新用上）：' + retiredCriteria.join('、'))
@@ -848,7 +859,10 @@ window.__ModuleLoader__.load({
         null,
         h('h2', { className: 'pp-section' }, '分成哪几块活'),
         h('p', { className: 'pp-meta', style: { marginBottom: 8 } }, '每一块活交给一个子对话去做。'),
-        parts.map(function (part) {
+        h(
+          'div',
+          { className: 'pp-scroll-box' },
+          parts.map(function (part) {
           const dependsOn = part.dependsOn.length > 0 ? part.dependsOn.join('、') : '无'
           return h(
             'div',
@@ -877,7 +891,8 @@ window.__ModuleLoader__.load({
                 : null,
             reviewLines(part.review),
           )
-        }),
+          }),
+        ),
       )
     }
 
@@ -1316,6 +1331,55 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * 顶部那一条：标题、工作区、自检、刷新全在左上角，并固定在页面上方。
+     * 右上角是窗口自己的按钮（最小化 / 还原 / 关闭），这边的按钮不能靠过去。
+     */
+    function PanelHead(props) {
+      return h(
+        'div',
+        { className: 'pp-head' },
+        h(
+          'div',
+          { className: 'pp-head-row' },
+          h('h1', { className: 'pp-title' }, '项目面板'),
+          h(
+            'div',
+            { className: 'pp-controls' },
+            props.workspaces.length === 0
+              ? null
+              : h(
+                  'label',
+                  { className: 'pp-label' },
+                  '工作区',
+                  h(WorkspacePicker, {
+                    workspaces: props.workspaces,
+                    chosen: props.chosen,
+                    waitingByPath: props.waitingByPath,
+                    onPick: props.onPick,
+                  }),
+                ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'pp-btn',
+                'aria-expanded': props.doctorOpen,
+                onClick: props.onToggleDoctor,
+              },
+              '自检',
+            ),
+            h('button', { type: 'button', className: 'pp-btn', onClick: props.onRefresh }, '刷新'),
+          ),
+        ),
+        h(
+          'p',
+          { className: 'pp-intro' },
+          '项目做到哪一步、哪一步在等你，都摊在这里。检查由插件自己跑、结论由插件自己算 —— 这一页只如实显示。',
+        ),
+      )
+    }
+
     function Panel(props) {
       // 工作区列表来自宿主：面板不猜路径，也不读文件系统。
       const workspaces = props.useWorkspaces(function (snapshot) {
@@ -1593,51 +1657,22 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'pp-page' },
         h('style', null, CSS),
-        h(
-          'div',
-          { className: 'pp-head' },
-          h(
-            'div',
-            null,
-            h('h1', { className: 'pp-title' }, '项目面板'),
-            h('p', { className: 'pp-intro' }, '项目做到哪一步、哪一步在等你，都摊在这里。检查由插件自己跑、结论由插件自己算 —— 这一页只如实显示。'),
-          ),
-          h(
-            'div',
-            { className: 'pp-controls' },
-            workspaces.length === 0
-              ? null
-              : h(
-                  'label',
-                  { className: 'pp-label' },
-                  '工作区',
-                  h(WorkspacePicker, {
-                    workspaces: workspaces,
-                    chosen: chosen,
-                    waitingByPath: waiting.byPath,
-                    onPick: function (path) {
-                      setChosen(path)
-                      setSelected(null)
-                    },
-                  }),
-                ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'pp-btn',
-                'aria-expanded': doctorOpen,
-                onClick: function () {
-                  setDoctorOpen(function (value) {
-                    return !value
-                  })
-                },
-              },
-              '自检',
-            ),
-            h('button', { type: 'button', className: 'pp-btn', onClick: refreshNow }, '刷新'),
-          ),
-        ),
+        h(PanelHead, {
+          workspaces: workspaces,
+          chosen: chosen,
+          waitingByPath: waiting.byPath,
+          onPick: function (path) {
+            setChosen(path)
+            setSelected(null)
+          },
+          doctorOpen: doctorOpen,
+          onToggleDoctor: function () {
+            setDoctorOpen(function (value) {
+              return !value
+            })
+          },
+          onRefresh: refreshNow,
+        }),
         doctorOpen
           ? h(DoctorDrawer, {
               state: doctor,
@@ -1651,7 +1686,12 @@ window.__ModuleLoader__.load({
               },
             })
           : null,
-        renderBody({ workspaces, current, projects, selected, setSelected, detail, gate, extras, onRetry: refreshNow }),
+        // 内容区自己滚：上面那一条标题与按钮固定不动。
+        h(
+          'div',
+          { className: 'pp-scroll' },
+          renderBody({ workspaces, current, projects, selected, setSelected, detail, gate, extras, onRetry: refreshNow }),
+        ),
       )
     }
 
@@ -1843,6 +1883,11 @@ window.__ModuleLoader__.load({
         doctorText: doctorText,
         DetailExtras: DetailExtras,
         DoctorDrawer: DoctorDrawer,
+        // 顶部那一条与两块列表：测试直接调它们，断言「按钮在左上」「列表能自己滚」。
+        PanelHead: PanelHead,
+        renderCriteria: renderCriteria,
+        renderParts: renderParts,
+        pageCss: CSS,
       }
     }
 

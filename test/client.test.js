@@ -560,3 +560,82 @@ test('自检抽屉：报告原样显示，读不到就说清哪一步；全程�
   assert.equal(pure.doctorText({ ok: false, problem: '读取失败' }), '读取失败')
   assert.equal(pure.doctorText(null), '')
 })
+
+// ── 顶部：固定在页面上方，按钮全在左上角 ──────────────────
+
+test('顶部那一条：标题与工作区、自检、刷新都在左上那一排', () => {
+  const head = pure.PanelHead({
+    workspaces: [{ path: '/tmp/a', title: '甲', updatedAt: '2026-12-01T00:00:00.000Z' }],
+    chosen: '/tmp/a',
+    waitingByPath: {},
+    onPick: noop,
+    doctorOpen: false,
+    onToggleDoctor: noop,
+    onRefresh: noop,
+  })
+
+  const text = textOf(head)
+  for (const label of ['项目面板', '工作区', '自检', '刷新']) {
+    assert.ok(text.includes(label), label)
+  }
+
+  // 自检与刷新和标题同在一排：右上角是窗口自己的按钮，它们不能靠过去。
+  const rows = findAll(head, (node) => node.props && node.props.className === 'pp-head-row')
+  assert.equal(rows.length, 1, '标题行只能有一条')
+  const rowText = textOf(rows[0])
+  assert.ok(rowText.includes('项目面板'))
+  assert.ok(rowText.includes('自检'))
+  assert.ok(rowText.includes('刷新'))
+
+  // 按钮组也在这条标题行里，没有另起一处。
+  const controls = findAll(rows[0], (node) => node.props && node.props.className === 'pp-controls')
+  assert.equal(controls.length, 1)
+  assert.ok(textOf(controls[0]).includes('自检'))
+})
+
+test('顶部固定：页面分成「标题条 + 自己的滚动区」，不是整页一起滚', () => {
+  assert.match(pure.pageCss, /\.pp-page\{[^}]*display:flex/)
+  assert.match(pure.pageCss, /\.pp-page\{[^}]*flex-direction:column/)
+  assert.match(pure.pageCss, /\.pp-scroll\{[^}]*overflow-y:auto/)
+  assert.match(pure.pageCss, /\.pp-scroll-box\{[^}]*overflow-y:auto/)
+})
+
+// ── 两块列表：标准 / 活再多也能自己下滑 ────────────────────
+
+test('怎样算做完：条目装进可下滑的框，标题留在框外', () => {
+  const tree = pure.renderCriteria(
+    [
+      { id: 'AC-1', text: '能登录', check: '命令 node test', covering: ['P1'], pendingApproval: false },
+      { id: 'AC-2', text: '能退出', check: '判断型', covering: [], pendingApproval: true },
+    ],
+    [],
+  )
+
+  const boxes = findAll(tree, (node) => node.props && node.props.className === 'pp-scroll-box')
+  assert.equal(boxes.length, 1, '标准列表要有一个自己的滚动框')
+  assert.match(textOf(boxes[0]), /AC-1/)
+  assert.match(textOf(boxes[0]), /AC-2/)
+  assert.doesNotMatch(textOf(boxes[0]), /怎样算做完/, '标题不该跟着列表一起滚')
+})
+
+test('分成哪几块活：条目装进可下滑的框，标题留在框外', () => {
+  const tree = pure.renderParts([
+    {
+      id: 'P1',
+      title: '甲',
+      statusLabel: '未开始',
+      attempts: 0,
+      dependsOn: [],
+      evidence: 'test',
+      files: ['a.js'],
+      stray: [],
+      strayUnchecked: false,
+      review: null,
+    },
+  ])
+
+  const boxes = findAll(tree, (node) => node.props && node.props.className === 'pp-scroll-box')
+  assert.equal(boxes.length, 1, '部分列表要有一个自己的滚动框')
+  assert.match(textOf(boxes[0]), /P1/)
+  assert.doesNotMatch(textOf(boxes[0]), /分成哪几块活/, '标题不该跟着列表一起滚')
+})
