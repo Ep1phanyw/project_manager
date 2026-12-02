@@ -192,7 +192,7 @@ test('换一次加载（相当于 DSH 重启）后，同一个会话 id 也要�
   }
 })
 
-test('/manager 没有项目时照旧把流程排进会话，排进去的是 manager_flow_skill 的新流程', async () => {
+test('裸 /manager 没有项目时把新建项目引导排进会话，正文仍走 manager_flow_skill', async () => {
   const workspace = emptyWorkspace()
   try {
     const nudged = []
@@ -206,7 +206,7 @@ test('/manager 没有项目时照旧把流程排进会话，排进去的是 mana
       },
     })
 
-    const result = await commands[0].handler({ rawInput: 'status', agent: { id: 'nudge' } })
+    const result = await commands[0].handler({ rawInput: '', agent: { id: 'nudge' } })
 
     assert.equal(nudged.length, 1, 'nudge 要保留：这是对 /manager 这次输入的回应')
     const text = nudged[0].content.map((item) => item.text).join('\n')

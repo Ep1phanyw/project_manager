@@ -145,6 +145,9 @@ export function apply(ctx, config) {
     }
   }
 
+  /** 按会话列出这个工作区已有的项目名（拒绝文案、`/manager status` 回话共用）。 */
+  const listWorkspaceProjects = (agent) => workspaceProjects(ctx, agent)
+
   registerTools({
     ctx,
     stateFor,
@@ -153,7 +156,7 @@ export function apply(ctx, config) {
       evidenceTypes,
       arming,
       // 未武装时的拒绝文案要点名这个工作区已有的项目，让用户照着就能跑。
-      listProjects: (agent) => workspaceProjects(ctx, agent),
+      listProjects: listWorkspaceProjects,
       // 面板 / 命令裁决时没找到会话，留下的「待通知」由下一次工具调用带回。
       takePendingNotices: pendingNoticesFor,
     },
@@ -167,6 +170,8 @@ export function apply(ctx, config) {
       commandName: COMMAND_NAME,
       arming,
       notifyDecision: notifyCommandDecision,
+      // `/manager status` 在工作区里还没有项目时，用同一份清单决定回哪句话。
+      listProjects: listWorkspaceProjects,
     },
   })
 }

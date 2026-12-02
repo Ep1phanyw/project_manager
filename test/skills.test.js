@@ -9,10 +9,8 @@ import {
   bundledRoot,
   byLastModified,
   continueBrief,
-  flowBrief,
   flowSkillRegistrations,
-  mapPicker,
-  missingSkills,
+  newProjectBrief,
   readSkill,
   skillRegistrations,
   standaloneSkillRegistrations,
@@ -197,9 +195,9 @@ test('独立技能也注册原名 + 别名，只给用户，且不进流程引�
     FLOW.map((skill) => skill.name),
     ['wayfinder', 'to-spec', 'to-tickets'],
   )
-  const brief = flowBrief(bundledRoot(), null)
+  const brief = newProjectBrief()
   for (const skill of registrations) {
-    assert.ok(!brief.includes(skill.name), `流程指令里不该出现 ${skill.name}`)
+    assert.ok(!brief.includes(skill.name), `新建项目引导里不该出现 ${skill.name}`)
   }
 
   // 全部注册条目 = 三个流程技能 × 2 + 两个独立技能 × 2。
@@ -270,58 +268,67 @@ test('frontmatter 被剥掉', () => {
   }
 })
 
-test('缺哪些技能能报出来', () => {
-  const { root, cleanup } = fakeRoot(['wayfinder'])
-  try {
-    assert.deepEqual(missingSkills(root, null), ['to-spec', 'to-tickets'])
-  } finally {
-    cleanup()
-  }
+test('新建项目引导：先看现状，再按雾的大小选 wayfinder 或直接问需求，最后 manager_start + manager_plan', () => {
+  const brief = newProjectBrief({
+    projects: ['demo'],
+    maps: [{ name: 'demo-map', path: '.scratch/demo-map/map.md' }],
+    survey: { hasWork: true, top: ['README.md', 'lib'] },
+  })
+
+  // 先看工作区现状：约定文件、git、已有项目与地图、顶层条目。
+  assert.match(brief, /README/)
+  assert.match(brief, /AGENTS\.md/)
+  assert.match(brief, /GLOSSARY\.md/)
+  assert.match(brief, /docs\/adr/)
+  assert.match(brief, /git/)
+  assert.match(brief, /现状摘要/)
+  assert.match(brief, /已经有 1 个项目：demo/)
+  assert.match(brief, /demo-map/)
+  assert.match(brief, /README\.md、lib/)
+
+  // 两条路：大而模糊走 wayfinder（正文走 manager_flow_skill），小而清楚直接问需求。
+  assert.match(brief, /wayfinder/)
+  assert.match(brief, /manager_flow_skill/)
+  assert.match(brief, /project-manager-wayfinder/)
+  assert.match(brief, /to-spec/)
+  assert.match(brief, /to-tickets/)
+  assert.match(brief, /大而模糊/)
+  assert.match(brief, /小而清楚/)
+  assert.match(brief, /直接.*问目标与验收标准/)
+
+  // 提问协议：成批问、推荐在前、没选择框就列编号清单；先问「哪些算做完」再逐条问「怎么核对」。
+  assert.match(brief, /ask_user_question/)
+  assert.match(brief, /3–6/)
+  assert.match(brief, /推荐/)
+  assert.match(brief, /这个环境没有选择框/)
+  assert.match(brief, /编号清单/)
+  assert.match(brief, /哪些算做完/)
+  assert.match(brief, /怎么核对/)
+
+  // 每步停下，最后立项与交计划。
+  assert.match(brief, /停下来等用户/)
+  assert.match(brief, /manager_start/)
+  assert.match(brief, /manager_plan/)
+  assert.match(brief, /来源：/)
+
+  // 它只是唤醒：不写需要用户再回答的问题。
+  assert.doesNotMatch(brief, /？/)
 })
 
-test('流程指令是短的：第一步指到 wayfinder，正文走 manager_flow_skill', () => {
-  const { root, cleanup } = fakeRoot(['wayfinder', 'to-spec', 'to-tickets'])
-  try {
-    const brief = flowBrief(root, null)
+test('新建项目引导不拦已有项目与地图：只提一句，不读工单、不报进度', () => {
+  const brief = newProjectBrief({ projects: ['one', 'two'], maps: [{ name: 'm' }] })
 
-    assert.match(brief, /wayfinder/)
-    assert.match(brief, /to-spec/)
-    assert.match(brief, /to-tickets/)
-    assert.match(brief, /manager_flow_skill/)
-    assert.match(brief, /manager_plan/)
-    assert.match(brief, /来源：/)
-    assert.match(brief, /project-manager-wayfinder/)
-    assert.match(brief, /1\. 用 manager_flow_skill 取 wayfinder 的正文/)
-    assert.doesNotMatch(brief, /grill-with-docs|project-manager-grill/)
+  assert.match(brief, /已经有 2 个项目：one、two/)
+  assert.match(brief, /不拦这次新建/)
+  assert.match(brief, /\/manager <项目名>/)
+  assert.match(brief, /\/manager status/)
+  assert.doesNotMatch(brief, /Status: open|decisions\/NN|还剩|剩余/)
 
-    // 提问协议在流程引导里也有一句：成批问、推荐在前、没工具就列编号清单。
-    assert.match(brief, /ask_user_question/)
-    assert.match(brief, /3–6/)
-    assert.match(brief, /推荐/)
-    assert.match(brief, /这个环境没有选择框/)
-    assert.match(brief, /编号清单/)
-    // 立项时目标与验收标准也先用提问框问出来：先问「哪些算做完」，再逐条问「怎么核对」。
-    assert.match(brief, /manager_start/)
-    assert.match(brief, /哪些算做完/)
-    assert.match(brief, /怎么核对/)
-
-    assert.ok(brief.split('\n').length < 20, '指令应该短')
-    assert.doesNotMatch(brief, /正文 wayfinder/)
-  } finally {
-    cleanup()
-  }
-})
-
-test('缺技能时指令里如实点名', () => {
-  const { root, cleanup } = fakeRoot([])
-  try {
-    const brief = flowBrief(root, null)
-
-    assert.match(brief, /缺少 wayfinder、to-spec、to-tickets/)
-    assert.match(brief, /manager_start/)
-  } finally {
-    cleanup()
-  }
+  // 空工作区：说「还没有项目」，不列已有项目清单。
+  const empty = newProjectBrief()
+  assert.match(empty, /还没有项目/)
+  assert.doesNotMatch(empty, /已经有 \d+ 个项目/)
+  assert.doesNotMatch(empty, /画了一半的地图/)
 })
 
 test('只有一张地图时换成「接着解」短引导：地图路径 + Work through the map，不打三步', () => {
@@ -336,37 +343,12 @@ test('只有一张地图时换成「接着解」短引导：地图路径 + Work 
   assert.match(brief, /to-spec/)
   assert.match(brief, /to-tickets/)
 
-  // 不打三步流程（不跟 flowBrief 抢），也不报还剩几张 —— 进度由 wayfinder 自己判断。
-  assert.doesNotMatch(brief, /1\. 用 manager_flow_skill/)
+  // 不打新建项目引导（不跟 newProjectBrief 抢），也不报还剩几张 —— 进度由 wayfinder 自己判断。
+  assert.doesNotMatch(brief, /1\. 先把工作区现状看清楚/)
   assert.doesNotMatch(brief, /还剩|剩余|还有 \d+ 张/)
   // 也不把自己说成「先读懂现状」：那是没有地图、要重新访谈时才需要的。
   assert.doesNotMatch(brief, /先读懂它现在是什么|不是空的/)
   assert.ok(brief.split('\n').length < 10, '短引导应该短')
-})
-
-test('多张地图按最后改动时间倒序列出：项目名、路径、时间都在，并提示用 /manager <项目名> 指定', () => {
-  const brief = mapPicker([
-    { name: 'older', path: '.scratch/older/map.md', modifiedAt: '2026-11-20T03:00:00.000Z' },
-    { name: 'newest', path: '.scratch/newest/map.md', modifiedAt: '2026-12-01T02:00:00.000Z' },
-    { name: 'middle', path: '.scratch/middle/map.md', modifiedAt: '2026-11-25T09:30:00.000Z' },
-  ])
-
-  const newest = brief.indexOf('newest')
-  const middle = brief.indexOf('middle')
-  const older = brief.indexOf('older')
-  assert.ok(newest > 0, '最近的排在前面')
-  assert.ok(middle > newest, '第二新的排在第二行')
-  assert.ok(older > middle, '最旧的排在最后')
-
-  // 每行三样东西：项目名（目录名）、地图路径、最后改动时间。
-  assert.match(brief, /newest —— \.scratch\/newest\/map\.md（最后改动 2026-12-01T02:00:00\.000Z）/)
-  assert.match(brief, /3 张/)
-  assert.match(brief, /\/manager <项目名>/)
-
-  // 插件不替用户挑：没有推荐、没有「先解这张」。
-  assert.doesNotMatch(brief, /推荐|先解这张/)
-  // 也不读工单、不报进度。
-  assert.doesNotMatch(brief, /decisions\/NN|Status: open|还剩|剩余/)
 })
 
 test('同一时间改动的两张地图按名字排，排序稳定且不改原数组', () => {

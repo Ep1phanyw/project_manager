@@ -139,45 +139,83 @@ test('/manager 的十三个关键字一个没少：面板扩了边界，命令�
   assert.match(hint, /项目名/)
 })
 
-test('/manager 在还没有项目时给出建项目的流程，而不是一句报错', async () => {
+test('裸 /manager 的新建项目入口写在命令描述与提示里：不加参数也发现得了', () => {
+  const { commands } = install('D:\\plugin')
+
+  assert.match(commands[0].description, /裸 \/manager 开始新建项目/)
+  assert.match(commands[0].description, /\/manager status.*看项目状态/)
+  assert.match(commands[0].input.hint, /不带参数 = 新建项目/)
+})
+
+test('裸 /manager 就是新建项目入口：没有项目也排引导，而不是一句报错', async () => {
   const workspace = emptyWorkspace()
   try {
-    const { commands } = install(workspace.dir)
+    const nudged = []
+    const { commands } = install(workspace.dir, {
+      services: {
+        sessionController: {
+          prompt: async (request) => {
+            nudged.push(request)
+          },
+        },
+      },
+    })
     const agent = fakeAgent()
 
-    for (const rawInput of ['', 'status', '  status  ']) {
+    for (const rawInput of ['', '   ']) {
       const result = await commands[0].handler({ rawInput, agent })
-      assert.equal(result.kind, 'success', `${JSON.stringify(rawInput)} 应该走引导`)
+      assert.equal(result.kind, 'success', `${JSON.stringify(rawInput)} 应该走新建项目入口`)
+      assert.match(result.text, /已开始新建项目流程/)
       assert.match(result.text, /还没有项目/)
-      // 流程第一步是 wayfinder：grill 已退役，引导里只该出现新的三步。
-      assert.match(result.text, /wayfinder/)
-      assert.doesNotMatch(result.text, /grill-with-docs/)
-      assert.match(result.text, /manager_plan/)
       // 跑过任意一次 /manager，本会话就算武装了 —— 输出里要说出来。
       assert.match(result.text, /本会话已武装/)
     }
+
+    // 每一次裸 /manager 都把「新建项目引导」排进本会话。
+    assert.equal(nudged.length, 2)
+    const brief = nudgedText([nudged[0]])
+    assert.match(brief, /manager_flow_skill/)
+    assert.match(brief, /wayfinder/)
+    assert.match(brief, /manager_start/)
+    assert.match(brief, /manager_plan/)
+    assert.doesNotMatch(brief, /grill-with-docs/)
   } finally {
     workspace.cleanup()
   }
 })
 
-test('零张地图时三步流程照旧，棕地调查（先读懂现状）也还在', async () => {
+test('裸 /manager 的引导先看工作区现状：有约定文件与顶层条目时点名', async () => {
   const workspace = emptyWorkspace()
   try {
-    // 有源码/文档但没有地图：还是「从零开始立项」那条路。
+    // 有源码/文档但没有项目：新建项目引导仍要先读懂现状。
     writeFileSync(join(workspace.dir, 'README.md'), '# 已有仓库\n', 'utf8')
-    const { commands } = install(workspace.dir)
-    const result = await commands[0].handler({ rawInput: 'status', agent: fakeAgent() })
+    const nudged = []
+    const { commands } = install(workspace.dir, {
+      services: {
+        sessionController: {
+          prompt: async (request) => {
+            nudged.push(request)
+          },
+        },
+      },
+    })
+    const result = await commands[0].handler({ rawInput: '', agent: fakeAgent() })
 
     assert.equal(result.kind, 'success', result.text)
-    assert.match(result.text, /1\. 用 manager_flow_skill 取 wayfinder/)
-    assert.match(result.text, /读懂它现在是什么/)
+    const brief = nudgedText(nudged)
+    assert.match(brief, /README/)
+    assert.match(brief, /AGENTS\.md/)
+    assert.match(brief, /GLOSSARY\.md/)
+    assert.match(brief, /docs\/adr/)
+    assert.match(brief, /git/)
+    assert.match(brief, /README\.md/, '顶层条目要列出来')
+    assert.match(brief, /现状摘要/)
   } finally {
     workspace.cleanup()
   }
 })
 
-test('/manager 认得出画了一半的地图：一张地图时换成「接着解」短引导', async () => {
+test('裸 /manager 遇到画了一半的地图也照旧进新建流程：只提一句，不擅自接着解', async () => {
   const workspace = emptyWorkspace()
   try {
     writeMap(workspace.dir, 'flow-skills')
@@ -203,47 +241,152 @@ test('/manager 认得出画了一半的地图：一张地图时换成「接着�
     const result = await commands[0].handler({ rawInput: '', agent: fakeAgent() })
 
     assert.equal(result.kind, 'success', result.text)
-    // 短引导：地图路径 + 用 wayfinder 的 Work through the map 接着解 + 解完进 to-spec。
-    assert.match(result.text, /\.scratch\/flow-skills\/map\.md/)
-    assert.match(result.text, /Work through the map/)
-    assert.match(result.text, /to-spec/)
-    // 不再打三步流程，也不再打棕地调查。
-    assert.doesNotMatch(result.text, /1\. 用 manager_flow_skill 取 wayfinder/)
-    assert.doesNotMatch(result.text, /读懂它现在是什么/)
+    assert.equal(nudged.length, 1, '新建项目引导要排进本会话')
+    const brief = nudgedText(nudged)
+    // 地图只提一句：要接着解的话由用户自己用 /manager <项目名> 指定。
+    assert.match(brief, /flow-skills/)
+    assert.match(brief, /\/manager <项目名>/)
+    assert.doesNotMatch(brief, /Work through the map/, '裸 /manager 不擅自接着解')
     // 不读工单、不报进度。
-    assert.doesNotMatch(result.text, /01-open-ticket|Status: open|还剩|剩余/)
-
-    // nudge 保留：短引导真的排进了会话。
-    assert.equal(nudged.length, 1, '接着解时也要把引导排进本会话')
-    const text = nudged[0].content.map((item) => item.text).join('\n')
-    assert.match(text, /\.scratch\/flow-skills\/map\.md/)
-    assert.match(text, /Work through the map/)
+    assert.doesNotMatch(brief, /01-open-ticket|Status: open|还剩|剩余/)
   } finally {
     workspace.cleanup()
   }
 })
 
-test('/manager 遇到多张地图：按最后改动时间倒序列出来，让用户用 /manager <项目名> 指定', async () => {
+test('工作区已有项目时裸 /manager 先提一句，再照样进新建流程（不拦）', async () => {
   const workspace = emptyWorkspace()
   try {
-    writeMap(workspace.dir, 'older', { modifiedAt: '2026-11-20T03:00:00.000Z' })
-    writeMap(workspace.dir, 'newest', { modifiedAt: '2026-12-01T02:00:00.000Z' })
+    const nudged = []
+    const { tools, commands, agent } = await installArmed(workspace.dir, {
+      sessionController: {
+        prompt: async (request) => {
+          nudged.push(request)
+        },
+      },
+    })
+    await tools
+      .find((tool) => tool.name === 'manager_start')
+      .execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
 
-    const { commands } = install(workspace.dir)
+    // 同一工作区里还躺着一张地图：有项目时它也只是提一句，不接管流程。
+    writeMap(workspace.dir, 'demo-map')
+
+    nudged.length = 0
+    const result = await commands[0].handler({ rawInput: '', agent })
+
+    assert.equal(result.kind, 'success', result.text)
+    // 先提一句已有项目，再进新建流程 —— 不是拦路，也不是看旧项目状态。
+    assert.match(result.text, /这个工作区已有 1 个项目：demo/)
+    assert.match(result.text, /已开始新建项目流程/)
+    assert.doesNotMatch(result.text, /阶段：/, '裸 /manager 不再显示项目状态')
+
+    // 引导真的排进了会话，正文里带着已有项目与地图的名字。
+    assert.equal(nudged.length, 1)
+    const brief = nudgedText(nudged)
+    assert.match(brief, /已经有 1 个项目：demo/)
+    assert.match(brief, /demo-map/)
+    assert.match(brief, /manager_start/)
+    assert.match(brief, /manager_plan/)
+
+    // 看状态仍然方便：/manager status 与 /manager <项目名> 都看得到。
+    const status = await commands[0].handler({ rawInput: 'status', agent })
+    assert.equal(status.kind, 'success', status.text)
+    assert.match(status.text, /阶段：规划/)
+    assert.match(status.text, /demo/)
+
+    const named = await commands[0].handler({ rawInput: 'demo', agent })
+    assert.equal(named.kind, 'success', named.text)
+    assert.match(named.text, /阶段：规划/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('/manager status 在没有项目时只回一句「还没有项目」，不排流程', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const nudged = []
+    const { commands } = install(workspace.dir, {
+      services: {
+        sessionController: {
+          prompt: async (request) => {
+            nudged.push(request)
+          },
+        },
+      },
+    })
     const result = await commands[0].handler({ rawInput: 'status', agent: fakeAgent() })
 
     assert.equal(result.kind, 'success', result.text)
-    assert.match(result.text, /2 张/)
-    assert.match(result.text, /\/manager <项目名>/)
-    assert.match(result.text, /\.scratch\/newest\/map\.md/)
-    assert.match(result.text, /\.scratch\/older\/map\.md/)
-    assert.match(result.text, /2026-12-01T02:00:00\.000Z/)
+    assert.match(result.text, /这个工作区还没有项目/)
+    assert.match(result.text, /敲 \/manager 开始建一个/)
+    assert.equal(nudged.length, 0, '看状态不排流程：建项目是裸 /manager 的事')
+  } finally {
+    workspace.cleanup()
+  }
+})
 
-    const newest = result.text.indexOf('newest')
-    const older = result.text.indexOf('older')
-    assert.ok(newest > 0 && older > newest, '最近改动过的排在前面')
-    // 不替用户挑：不出现推荐。
-    assert.doesNotMatch(result.text, /推荐/)
+test('裸 /manager 的回话短：引导正文排进会话，不在回话里复读', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const nudged = []
+    const { commands } = install(workspace.dir, {
+      services: {
+        sessionController: {
+          prompt: async (request) => {
+            nudged.push(request)
+          },
+        },
+      },
+    })
+    const result = await commands[0].handler({ rawInput: '', agent: fakeAgent() })
+
+    assert.equal(result.kind, 'success', result.text)
+    assert.match(result.text, /已开始新建项目流程/)
+    // 引导正文只排进会话一次；回话复读一遍只会把用户淹没。
+    assert.doesNotMatch(result.text, /manager_start/)
+    assert.equal(nudged.length, 1)
+    assert.match(nudgedText(nudged), /manager_start/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('没有 sessionController 时裸 /manager 仍把引导正文交出来，不让流程断掉', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    // 这个安装没有 sessionController：排不进会话，就该把正文摊给用户。
+    const { commands } = install(workspace.dir)
+    const result = await commands[0].handler({ rawInput: '', agent: fakeAgent() })
+
+    assert.equal(result.kind, 'success', result.text)
+    assert.match(result.text, /自动排进会话失败了/)
+    assert.match(result.text, /manager_start/)
+    assert.match(result.text, /manager_plan/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('裸 /manager 改了入口之后，其它关键字仍按原路：approve 没有项目时明确报错', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const nudged = []
+    const { commands } = install(workspace.dir, {
+      services: {
+        sessionController: {
+          prompt: async (request) => {
+            nudged.push(request)
+          },
+        },
+      },
+    })
+    const result = await commands[0].handler({ rawInput: 'approve', agent: fakeAgent() })
+
+    assert.equal(result.kind, 'error', result.text)
+    assert.match(result.text, /还没有项目/)
+    assert.equal(nudged.length, 0, '关键字分支不会去排新建项目引导')
   } finally {
     workspace.cleanup()
   }
@@ -269,27 +412,6 @@ test('/manager <项目名> 只找到地图、没有项目时，按那张地图�
     const missing = await commands[0].handler({ rawInput: 'nope', agent })
     assert.equal(missing.kind, 'error', missing.text)
     assert.match(missing.text, /找不到项目/)
-  } finally {
-    workspace.cleanup()
-  }
-})
-
-test('已经有项目时 /manager 照旧显示项目状态，不提地图', async () => {
-  const workspace = emptyWorkspace()
-  try {
-    const { tools, commands, agent } = await installArmed(workspace.dir)
-    await tools
-      .find((tool) => tool.name === 'manager_start')
-      .execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
-
-    // 同一工作区里还躺着一张地图：项目一旦立起来，地图就不再提。
-    writeMap(workspace.dir, 'demo')
-
-    const result = await commands[0].handler({ rawInput: '', agent })
-    assert.equal(result.kind, 'success', result.text)
-    assert.match(result.text, /demo/)
-    assert.match(result.text, /规划/)
-    assert.doesNotMatch(result.text, /接着解|Work through the map|map\.md/)
   } finally {
     workspace.cleanup()
   }
@@ -362,7 +484,7 @@ test('/manager decline 只转发裁决给的动作，不自己猜打回谁', asy
     assert.equal(declined.kind, 'success', declined.text)
     assert.match(declined.text, /已打回/)
 
-    assert.match((await commands[0].handler({ rawInput: '', agent })).text, /用户打回/)
+    assert.match((await commands[0].handler({ rawInput: 'status', agent })).text, /用户打回/)
   } finally {
     workspace.cleanup()
   }
@@ -384,11 +506,11 @@ test('/manager approve 走用户路径，批准后阶段变成执行', async () 
       { agent },
     )
 
-    assert.match((await commands[0].handler({ rawInput: '', agent })).text, /待批准/)
+    assert.match((await commands[0].handler({ rawInput: 'status', agent })).text, /待批准/)
 
     const approved = await commands[0].handler({ rawInput: 'approve', agent })
     assert.equal(approved.kind, 'success')
-    assert.match((await commands[0].handler({ rawInput: '', agent })).text, /执行/)
+    assert.match((await commands[0].handler({ rawInput: 'status', agent })).text, /执行/)
 
     // 没配整体检查时，自检要说一句「收尾少一层」。
     const doctor = await commands[0].handler({ rawInput: 'doctor', agent })
@@ -644,7 +766,7 @@ test('/manager reject 驳回后回到规划，并记下理由', async () => {
 
     assert.equal(rejected.kind, 'success')
 
-    const status = await commands[0].handler({ rawInput: '', agent })
+    const status = await commands[0].handler({ rawInput: 'status', agent })
     assert.match(status.text, /规划/)
     assert.match(status.text, /第二部分太粗/)
   } finally {
@@ -741,7 +863,7 @@ test('没有子对话能力时：规划照常，派分直接说明跑不了', as
     await assert.rejects(() => run.execute({}, { agent }), /子对话能力/)
 
     // 规划与看状态都还在。
-    const status = await commands[0].handler({ rawInput: '', agent })
+    const status = await commands[0].handler({ rawInput: 'status', agent })
     assert.match(status.text, /demo/)
   } finally {
     workspace.cleanup()
