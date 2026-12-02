@@ -60,7 +60,7 @@ npm 发布**不是收录前提**，但发布后市场能显示下载量、安装
 
 ```
 node scripts/check.js     # 32 个模块都能加载
-node test/run.js          # 596 条用例
+node test/run.js          # 598 条用例
 node scripts/pack-check.js # 打包清单自检
 ```
 
@@ -76,9 +76,18 @@ npm pack --dry-run
 
 ## 3. 版本
 
-当前 `0.7.0`。0.6.0 → 0.7.0 是行为变化（入口与面板形态变了；0.x 阶段：行为变化跳 minor，修 bug 跳 patch，不承诺兼容）。`engines.dsh` 不动，仍是 `>=0.2.3-alpha.2 <0.4.0`。
+当前 `0.8.0`。0.7.0 → 0.8.0 是行为变化（裸 `/manager` 从「看状态」变成「新建项目」入口；0.x 阶段：行为变化跳 minor，修 bug 跳 patch，不承诺兼容）。`engines.dsh` 不动，仍是 `>=0.2.3-alpha.2 <0.4.0`。
 
-**0.7.0 发布说明**（这一版把项目面板搬到会话头按钮 + 右侧抽屉；GitHub Release 正文抄这一节即可）：
+**0.8.0 发布说明**（这一版把裸 `/manager` 改成新建项目的入口；GitHub Release 正文抄这一节即可）：
+
+- **裸 `/manager` = 新建项目**：不带参数的 `/manager` 不再看状态，而是把「新建项目引导」排进当前会话 —— 模型先看一眼工作区现状（已有项目与地图、git、约定文件），再用提问框问需求：大而模糊走 wayfinder 画地图，小而清楚直接问目标与验收标准；做完一步停下等你，最后 `manager_start` 立项 + `manager_plan` 交计划。任何会话都这样，工作区里已有项目也不拦。
+- **已有项目先提一句**：工作区里有项目时，回话与引导里先点出「已有 N 个项目：…」，说明它们是别的项目、不拦这次新建；想看旧的用 `/manager status` 或 `/manager <项目名>`。
+- **看状态改走 `/manager status`**：`/manager status` 与 `/manager <项目名>` 照旧显示阶段、目标、逐条验收标准、审批记录与每个部分的状态；没有项目时只回一句「这个工作区还没有项目；敲 `/manager` 开始建一个」，不再排流程。
+- **地图不再由裸 `/manager` 接着解**：裸 `/manager` 只把工作区里已有的地图提一句、不擅自接着解；要接着解某一张，用 `/manager <项目名>` 按名字指定。原来的「多张地图列出来让你挑」「一张地图就自动接着解」随裸入口一起退场；`/manager <项目名>` 对上一张还没立项的地图时仍是「接着解」短引导。
+- **其它关键字不变**：approve / reject / confirm / decline / resolve / accept / abandon / criteria / migrate / contract / approve-criteria / doctor 与 `/manager <项目名>` 全部照旧；任何一次 `/manager` 调用仍会武装本会话。
+- **兼容性**：`格式：2` 不升；没有新增状态字段与迁移路径；`engines.dsh` 范围不变。刷新页面或重载插件即可生效。
+
+**0.7.0 发布说明（历史）**（这一版把项目面板搬到会话头按钮 + 右侧抽屉）：
 
 - **会话头入口**：会话头右侧工具位多了「项目面板」按钮，图标沿用原来侧栏那枚窗口图标；点一下从屏幕右边滑出面板，再点一下收起。有东西等你裁决时按钮上带一个小圆点（与列表、工作区下拉里的标记同源：后台每 5 秒问一次宿主「哪些工作区有项目在等」）。
 - **右侧覆盖式抽屉**：抽屉贴屏幕右边、满高、宽 `min(720px, 92vw)`、内部自滚；背景用页面底色（`--dsw-alias-bg-base`），不另加白底与左侧分隔线。它 portal 到 `document.body`、顶部从窗口标题栏下方（`var(--dsh-frame-chrome-top)`）开始 —— 所以和顶部标题栏视觉一致，也不挤对话宽度。里面还是原来那套完整面板：工作区切换、项目列表、详情、四张裁决卡、五个维护动作与只读自检抽屉。
@@ -120,7 +129,7 @@ npm publish --access public
 
 发布之后**不要相信 `+ name@version` 那行**：
 
-1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.7.0），`dist.tarball` 能下载。
+1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.8.0），`dist.tarball` 能下载。
 2. 在干净 profile 里真装一遍：`dsh plugin --profile test add dsh-project-manager-plugin`。
 3. 新包名可能先留一个 `0.0.0-stage` 占位壳；国内镜像还可能把旧壳当 `latest`（`registry.npmmirror.com`），必要时让它重新抓取：`curl -X PUT https://registry.npmmirror.com/dsh-project-manager-plugin/sync`。
 
