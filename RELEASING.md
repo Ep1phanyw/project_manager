@@ -60,7 +60,7 @@ npm 发布**不是收录前提**，但发布后市场能显示下载量、安装
 
 ```
 node scripts/check.js     # 32 个模块都能加载
-node test/run.js          # 598 条用例
+node test/run.js          # 599 条用例
 node scripts/pack-check.js # 打包清单自检
 ```
 
@@ -76,9 +76,16 @@ npm pack --dry-run
 
 ## 3. 版本
 
-当前 `0.8.0`。0.7.0 → 0.8.0 是行为变化（裸 `/manager` 从「看状态」变成「新建项目」入口；0.x 阶段：行为变化跳 minor，修 bug 跳 patch，不承诺兼容）。`engines.dsh` 不动，仍是 `>=0.2.3-alpha.2 <0.4.0`。
+当前 `0.8.1`。0.8.0 → 0.8.1 是兼容性确认（确认在 DSH 0.3.0-rc.1 上可用；无行为变化。0.x 阶段：行为变化跳 minor，修 bug 跳 patch，不承诺兼容）。`engines.dsh` 不动，仍是 `>=0.2.3-alpha.2 <0.4.0`。
 
-**0.8.0 发布说明**（这一版把裸 `/manager` 改成新建项目的入口；GitHub Release 正文抄这一节即可）：
+**0.8.1 发布说明**（这一版只做兼容性确认与文档同步；GitHub Release 正文抄这一节即可）：
+
+- **兼容 DSH 0.3.0-rc.1**：在 0.3.0-rc.1 上核对过插件加载、七个 `manager_*` 工具注册、面板只读路由（`/manager-panel/projects`、`/manager-panel/doctor`、`/manager-panel/awaiting`）、会话头按钮与右侧抽屉两个客户端槽位、五个随包技能注册，以及 `sessionController.prompt`、`sessionQuery.filterSessions`、`subagents.startActivation`、`workingDirectory.ensure`、`webServer.register` 等宿主接口：都在，行为不变。
+- **自检清单**：`/manager doctor` 的「已验证清单」加入 0.3.0-rc.1；清单外的版本照旧按运行时能力探测，不按版本号猜接口。
+- **兼容性**：`engines.dsh` 范围不变（`>=0.2.3-alpha.2 <0.4.0`），0.2.3-alpha.2 上照常可用；`格式：2` 不升，没有状态字段或迁移路径变化。
+- **文档**：README 上手要求写明已验证版本与兼容性口径；自检报告与发布说明同步。
+
+**0.8.0 发布说明（历史）**（这一版把裸 `/manager` 改成新建项目的入口；GitHub Release 正文抄这一节即可）：
 
 - **裸 `/manager` = 新建项目**：不带参数的 `/manager` 不再看状态，而是把「新建项目引导」排进当前会话 —— 模型先看一眼工作区现状（已有项目与地图、git、约定文件），再用提问框问需求：大而模糊走 wayfinder 画地图，小而清楚直接问目标与验收标准；做完一步停下等你，最后 `manager_start` 立项 + `manager_plan` 交计划。任何会话都这样，工作区里已有项目也不拦。
 - **已有项目先提一句**：工作区里有项目时，回话与引导里先点出「已有 N 个项目：…」，说明它们是别的项目、不拦这次新建；想看旧的用 `/manager status` 或 `/manager <项目名>`。
@@ -129,13 +136,13 @@ npm publish --access public
 
 发布之后**不要相信 `+ name@version` 那行**：
 
-1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.8.0），`dist.tarball` 能下载。
+1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.8.1），`dist.tarball` 能下载。
 2. 在干净 profile 里真装一遍：`dsh plugin --profile test add dsh-project-manager-plugin`。
 3. 新包名可能先留一个 `0.0.0-stage` 占位壳；国内镜像还可能把旧壳当 `latest`（`registry.npmmirror.com`），必要时让它重新抓取：`curl -X PUT https://registry.npmmirror.com/dsh-project-manager-plugin/sync`。
 
 ## 已知的未验证项
 
-- `engines.dsh` 的范围只在 0.2.3-alpha.2 上跑过 —— 上界 `<0.4.0` 是声明，不是实测；0.3.x 靠运行时能力探测而不是版本号来工作，能不能用看 `/manager doctor` 的能力清单
+- `engines.dsh` 的范围只在 0.2.3-alpha.2 与 0.3.0-rc.1 上跑过 —— 上界 `<0.4.0` 是声明，不是实测；清单外的版本靠运行时能力探测而不是版本号来工作，能不能用看 `/manager doctor` 的能力清单
 - 测试只在 Windows 上跑过；CI 跑的是 Linux（Node 22 / 24）且已绿
 - git 快照只在少数真实仓库上验证过
 - 没有对「DSH 升级后插件能不能装上」做过回归；`/manager doctor` 只能事后告诉你缺了什么
