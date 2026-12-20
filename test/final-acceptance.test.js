@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
+import { formatStatus } from '../lib/format.js'
 import { memoryStore } from './memory-store.js'
 import { REVIEW, world } from './world.js'
 import { checked } from './fixtures.js'
@@ -14,7 +15,7 @@ const DONE = {
 }
 
 /** 部分验收时检查过；收尾时可以换成 fail，模拟「合起来跑就崩」。 */
-function scenario() {
+function scenario({ verify = null } = {}) {
   const control = { code: 0 }
   const store = memoryStore()
   const state = world({
@@ -26,7 +27,12 @@ function scenario() {
     runChild: async () => DONE,
   }).state
 
-  state.startProject({ name: 'demo', goal: '把登录做出来', acceptance: checked(['能登录']) })
+  state.startProject({
+    name: 'demo',
+    goal: '把登录做出来',
+    acceptance: checked(['能登录']),
+    ...(verify ? { verify } : {}),
+  })
   state.submitPlan({ parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }] })
   state.approvePlan({ by: 'user' })
 
@@ -91,4 +97,136 @@ test('收尾检查失败时，模型不能靠一句「我做过了」把它变�
 
   assert.equal(result.ok, false)
   assert.equal(state.status('demo').project.allDone, false)
+})
+
+// ── 收尾验收的证据快照：AC 检查与整体核对各自固定当时的声明 ──
+
+const OVERALL = {
+  kind: 'command',
+  command: 'check',
+  proves: '整体核对：命令 check 跑完且退出码 0',
+  notProves: '整体核对没验证真实界面',
+}
+const AC_CLAIMS = {
+  kind: 'machine',
+  proves: '命令 check 的退出码是 0（本次假执行器固定通过）',
+  notProves: '没有覆盖命令 check 之外的其它行为',
+}
+
+test('收尾记录保存重跑 AC 检查的声明快照，并单独保存整体核对的结果与声明', async () => {
+  const { store, state } = scenario({ verify: OVERALL })
+  await finishPart(state)
+
+  const acceptedRun = state.acceptRun({ summary: 'AC-1 跑过', evidence: ['test：全绿'] })
+  assert.equal(acceptedRun.ok, true, acceptedRun.problem)
+
+  const raw = store.read('demo').acceptanceRun
+  assert.match(raw, /### 整体核对/)
+  assert.match(raw, /  - 命令：check/)
+  assert.match(raw, /  - 结果：通过（退出码 0）/)
+  assert.match(raw, /  - 证明了什么：整体核对：命令 check 跑完且退出码 0/)
+  assert.match(raw, /  - 没证明什么：整体核对没验证真实界面/)
+
+  const { project } = state.status()
+  const record = project.acceptanceRun.at(-1)
+  assert.deepEqual(record.checks.map((item) => item.id), ['AC-1'], '整体核对不冒充 AC 检查')
+  assert.deepEqual(record.checks[0].snapshot, AC_CLAIMS)
+  assert.deepEqual(record.overall, {
+    command: 'check',
+    ok: true,
+    code: 0,
+    snapshot: { kind: 'machine', proves: OVERALL.proves, notProves: OVERALL.notProves },
+  })
+
+  // 收尾确认卡与收尾进度都拿着这份材料。
+  assert.equal(project.decision.kind, 'confirm-acceptance')
+  assert.deepEqual(project.decision.checks.map((item) => item.id), ['AC-1'])
+  assert.deepEqual(project.decision.checks[0].claims, [
+    { key: 'proves', label: '证明了什么', text: AC_CLAIMS.proves, missing: false },
+    { key: 'notProves', label: '没证明什么', text: AC_CLAIMS.notProves, missing: false },
+  ])
+  assert.equal(project.decision.overall.id, '整体核对')
+  assert.equal(project.decision.overall.command, 'check')
+  assert.equal(project.decision.overall.stateLabel, '通过')
+  assert.deepEqual(
+    project.decision.overall.claims.map((claim) => [claim.label, claim.text]),
+    [
+      ['证明了什么', OVERALL.proves],
+      ['没证明什么', OVERALL.notProves],
+    ],
+  )
+  assert.equal(project.acceptanceStage.checks.length, 1)
+  assert.equal(project.acceptanceStage.overall.command, 'check')
+})
+
+test('旧收尾记录缺快照 / 缺整体核对字段仍可读：明确标旧记录，不回填', async () => {
+  const { store, state } = scenario({ verify: OVERALL })
+  await finishPart(state)
+  store.write('demo', {
+    acceptanceRun: [
+      '# 部分记录',
+      '',
+      `## [AC] 第 1 次 · ${AT}`,
+      '',
+      '- 状态：needs-user-verification',
+      '',
+      '### 摘要',
+      '',
+      '  跑过了',
+      '',
+      '### 证据',
+      '',
+      '  - test：全绿',
+      '',
+      '### 检查',
+      '',
+      '  - AC-1 通过：命令 check → 退出码 0（期望 0）',
+      '    输出：ok',
+      '',
+    ].join('\n'),
+  })
+
+  const { project } = state.status()
+  assert.equal(project.acceptancePending, true)
+  const record = project.acceptanceRun.at(-1)
+  assert.equal(record.checks[0].snapshot, null)
+  assert.equal(record.overall, null)
+
+  assert.equal(project.decision.kind, 'confirm-acceptance')
+  assert.equal(project.decision.checks[0].oldSnapshot, true)
+  assert.equal(project.decision.checks[0].claims[0].text, '旧记录未保存检查声明')
+  assert.equal(project.decision.overall, null, '旧记录没有整体核对字段，不编造一条')
+
+  const text = formatStatus(project)
+  const section = text.slice(text.indexOf('收尾验收：'))
+  assert.match(section, /AC-1 通过/)
+  assert.match(section, /旧记录未保存检查声明/)
+  assert.doesNotMatch(section, /本次通过：检查证明的是/, '旧记录没有快照，不能拿当前声明说它证明了什么')
+})
+
+test('收尾确认卡与状态带齐整体核对的命令、结果和两项声明；确认后仍看得到', async () => {
+  const { state } = scenario({ verify: OVERALL })
+  await finishPart(state)
+  state.acceptRun({ summary: 'AC-1 跑过' })
+
+  const pending = state.status('demo').project
+  const text = formatStatus(pending)
+  const section = text.slice(text.indexOf('收尾验收：'))
+  assert.match(section, /最近一次收尾验收重跑的检查与当时声明/)
+  assert.match(section, /AC-1 通过/)
+  assert.match(section, /证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）/)
+  assert.match(section, /整体核对（项目级命令检查，不占 AC 编号）/)
+  assert.match(section, /整体核对 通过/)
+  assert.match(section, /证明了什么：整体核对：命令 check 跑完且退出码 0/)
+  assert.match(section, /没证明什么：整体核对没验证真实界面/)
+  assert.match(section, /明细：命令 check → 退出码 0（通过）/)
+
+  assert.equal(state.acceptProject({ by: 'user' }).ok, true)
+  const done = state.status('demo').project
+  assert.equal(done.acceptanceStage.state, 'done')
+  assert.equal(done.acceptanceStage.checks.length, 1)
+  assert.equal(done.acceptanceStage.overall.command, 'check')
+  const doneText = formatStatus(done)
+  assert.match(doneText, /已确认 —— 项目完成/)
+  assert.match(doneText, /整体核对 通过/)
 })

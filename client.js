@@ -111,6 +111,12 @@ window.__ModuleLoader__.load({
       .pp-review{margin:4px 0 0;padding-left:10px;font-size:12px;line-height:1.6;white-space:pre-wrap;
         color:var(--dsw-alias-label-secondary,inherit);
         border-left:2px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 45%,transparent)}
+      .pp-checkviews{margin-top:6px;display:flex;flex-direction:column;gap:8px}
+      .pp-checkview{padding-left:10px;
+        border-left:2px solid color-mix(in srgb,var(--dsw-alias-border-l1,rgba(128,128,128,.3)) 60%,transparent)}
+      .pp-checkview-head{font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary,inherit)}
+      .pp-checkview-head.is-failed{color:var(--dsw-alias-state-error-primary,#c0392b)}
+      .pp-checkview .pp-meta{margin-top:2px;white-space:pre-wrap}
       .pp-actions{display:flex;align-items:center;gap:8px;margin-top:10px}
       .pp-reason{width:100%;box-sizing:border-box;margin-top:8px;padding:8px 10px;border-radius:8px;
         font:inherit;font-size:12px;resize:vertical;min-height:56px;
@@ -559,6 +565,39 @@ window.__ModuleLoader__.load({
           claim.label + '：' + claim.text,
         )
       })
+    }
+
+    /**
+     * 检查结果 + 当时声明快照：部分卡片、确认卡与收尾卡共用这一份。
+     *
+     * 宿主已经把「通过 / 不通过 / 待确认」与相应说法算好（checkResultView）：
+     * 不通过时标签是「当时打算证明什么」，并写明本次没有证明它；旧记录标旧。
+     * 浏览器这边不重新判断，也不把没证明的写成已证明。
+     */
+    function checkViewNodes(views, style) {
+      if (!views || views.length === 0) return null
+      return h(
+        'div',
+        { className: 'pp-checkviews', style: style || undefined },
+        views.map(function (item) {
+          return h(
+            'div',
+            { key: item.id, className: 'pp-checkview' },
+            h(
+              'div',
+              {
+                className: 'pp-checkview-head' + (item.state === 'failed' ? ' is-failed' : ''),
+              },
+              item.id + '　' + item.stateLabel,
+            ),
+            h('div', { className: 'pp-meta' }, item.note),
+            claimNodes(item.claims, { marginLeft: 12 }),
+            item.detail
+              ? h('div', { className: 'pp-meta' }, '明细：' + item.detail)
+              : null,
+          )
+        }),
+      )
     }
 
     /** 子对话三段审查的轴：与 lib/records.js 的 REVIEW_AXES 同一份顺序。 */
@@ -1205,6 +1244,22 @@ window.__ModuleLoader__.load({
                     '动了计划外的文件：' + part.stray.join('、') + (part.strayUnreliable ? '（同时有几块活在跑时归属不可靠，仅供参考）' : ''),
                   )
                 : null,
+            part.latestCheck
+              ? h(
+                  'div',
+                  { className: 'pp-review-box' },
+                  h(
+                    'div',
+                    { className: 'pp-meta' },
+                    '最近一次检查（第 ' +
+                      part.latestCheck.attempt +
+                      ' 次 · ' +
+                      part.latestCheck.statusLabel +
+                      '）',
+                  ),
+                  checkViewNodes(part.latestCheck.checks),
+                )
+              : null,
             reviewLines(part.review),
           )
           }),
@@ -1255,6 +1310,22 @@ window.__ModuleLoader__.load({
           h('p', { className: 'pp-text' }, lines[stage.state] || lines.none),
           stage.summary ? h('p', { className: 'pp-text' }, '摘要：' + stage.summary) : null,
           evidenceLines(stage.evidence),
+          stage.checks && stage.checks.length > 0
+            ? h(
+                'div',
+                { className: 'pp-review-box' },
+                h('div', { className: 'pp-meta' }, '最近一次收尾验收重跑的检查与当时声明'),
+                checkViewNodes(stage.checks),
+              )
+            : null,
+          stage.overall
+            ? h(
+                'div',
+                { className: 'pp-review-box' },
+                h('div', { className: 'pp-meta' }, '整体核对（项目级命令检查，不占 AC 编号）'),
+                checkViewNodes([stage.overall]),
+              )
+            : null,
         ),
       )
     }
@@ -1348,6 +1419,7 @@ window.__ModuleLoader__.load({
           title: '这块活等你确认：' + item.partId + '「' + item.title + '」',
           summary: item.summary || '',
           evidence: item.evidence || [],
+          checks: item.checks || [],
           yes: Object.assign({}, actions.yes, { partId: item.partId }),
           no: Object.assign({}, actions.no, { partId: item.partId }),
         }
@@ -1398,6 +1470,9 @@ window.__ModuleLoader__.load({
         // 同时还有别的事在等：说一句，别让人以为点完这张就没事了。
         alsoWaiting: typeof decision.alsoWaiting === 'number' ? decision.alsoWaiting : 0,
         evidence: decision.evidence || [],
+        // 待确认部分 / 收尾确认卡当时凭的检查结果与声明快照（宿主已翻成视图）。
+        checks: decision.checks || [],
+        overall: decision.overall || null,
         candidates: candidates,
         // 计划批准卡要摊开的材料：每条检查连同声明原文（宿主已在裁决里算好）。
         criteria: decision.criteria || [],
@@ -1539,6 +1614,7 @@ window.__ModuleLoader__.load({
               h('h2', { className: 'pp-section', style: { marginTop: 0 } }, card.title),
               h('p', { className: 'pp-text' }, '摘要：' + (card.summary || '（没写摘要）')),
               evidenceLines(card.evidence),
+              checkViewNodes(card.checks),
               h(
                 'div',
                 { className: 'pp-actions' },
@@ -1612,6 +1688,8 @@ window.__ModuleLoader__.load({
             )
           : null,
         evidenceLines(spec.evidence),
+        checkViewNodes(spec.checks),
+        checkViewNodes(spec.overall ? [spec.overall] : []),
         needsReason
           ? h(
               'div',
@@ -2342,6 +2420,7 @@ window.__ModuleLoader__.load({
         PanelHead: PanelHead,
         renderCriteria: renderCriteria,
         renderParts: renderParts,
+        renderAcceptance: renderAcceptance,
         pageCss: CSS,
         // 0.7.0：会话头入口按钮与右侧抽屉。组件与开合 store 都可单独渲染 / 断言。
         Panel: Panel,

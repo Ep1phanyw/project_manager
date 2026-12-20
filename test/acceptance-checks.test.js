@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { formatStatus } from '../lib/format.js'
+import { projectDetail } from '../lib/panel-data.js'
 import { memoryStore } from './memory-store.js'
 import { REVIEW, approved, world } from './world.js'
 
@@ -501,4 +502,95 @@ test('状态显示每条检查与声明原文；旧检查显式标成未声明�
   assert.match(oldText, /没证明什么：未声明证明范围（旧检查）/)
   assert.match(oldText, /请你看什么：未写明请你看什么（旧检查）/)
   assert.match(oldText, /缺检查声明：AC-1、AC-2/)
+})
+
+test('证据快照从验收到收尾：通过、待确认与整体核对都按当时声明展示', async () => {
+  const store = memoryStore()
+  const state = world({
+    store,
+    runChild: async () => REPORT,
+    runVerify: () => ({ ok: true, code: 0, output: 'all ok' }),
+  }).state
+  const OVERALL = {
+    kind: 'command',
+    command: 'node --test',
+    proves: '整体核对：node --test 退出码 0 且输出 all ok',
+    notProves: '整体核对：没验证浏览器界面',
+  }
+  assert.equal(
+    state.startProject({
+      name: 'demo',
+      goal: '把登录做出来',
+      acceptance: [COMMAND, JUDGED],
+      verify: OVERALL,
+    }).ok,
+    true,
+  )
+  state.submitPlan({
+    parts: [{ title: '做全套', files: ['a.js'], evidence: 'test', covers: ['AC-1', 'AC-2'] }],
+  })
+  state.approvePlan({ by: 'user' })
+  await state.dispatchNext()
+
+  // 机械检查通过 + 判断型待确认：两种结果各自带着当时的声明快照。
+  const verified = state.verifyPart({ part: 'P1' })
+  assert.equal(verified.verdict, 'needs-user-verification')
+  assert.deepEqual(verified.checks[0].snapshot, {
+    kind: 'machine',
+    proves: COMMAND.check.proves,
+    notProves: COMMAND.check.notProves,
+  })
+  assert.deepEqual(verified.checks[1].snapshot, {
+    kind: 'judgement',
+    lookFor: JUDGED.check.lookFor,
+  })
+
+  const pending = state.status('demo').project
+  const pendingText = formatStatus(pending)
+  assert.match(pendingText, /AC-1 通过/)
+  assert.match(pendingText, /证明了什么：命令 node --test 跑完且退出码为 0/)
+  assert.match(pendingText, /没证明什么：没有证明测试没覆盖到的行为/)
+  assert.match(pendingText, /AC-2 待你确认/)
+  assert.match(pendingText, /请你看什么：打开界面亲眼看布局与文案是否顺眼/)
+  assert.match(pendingText, /当时检查的结果与声明/)
+
+  // 面板详情的最近检查与待确认候选是同一份材料。
+  const pendingDetail = projectDetail(pending)
+  assert.deepEqual(pendingDetail.parts[0].latestCheck.checks, pending.decision.checks)
+  assert.equal(pendingDetail.parts[0].latestCheck.checks[1].stateLabel, '待你确认')
+
+  assert.equal(state.confirmPart({ by: 'user' }).ok, true)
+  const run = state.acceptRun({ summary: '逐条跑过', evidence: ['test：node --test 全绿'] })
+  assert.equal(run.ok, true, run.problem)
+
+  // 收尾记录固定重跑 AC 检查的快照，并单独留一条整体核对的结果与声明。
+  const done = state.status('demo').project
+  const record = done.acceptanceRun.at(-1)
+  assert.deepEqual(record.checks.map((item) => item.id), ['AC-1'])
+  assert.deepEqual(record.checks[0].snapshot, {
+    kind: 'machine',
+    proves: COMMAND.check.proves,
+    notProves: COMMAND.check.notProves,
+  })
+  assert.deepEqual(record.overall, {
+    command: 'node --test',
+    ok: true,
+    code: 0,
+    snapshot: { kind: 'machine', proves: OVERALL.proves, notProves: OVERALL.notProves },
+  })
+
+  const acceptanceText = formatStatus(done)
+  const section = acceptanceText.slice(acceptanceText.indexOf('收尾验收：'))
+  assert.match(section, /最近一次收尾验收重跑的检查与当时声明/)
+  assert.match(section, /证明了什么：命令 node --test 跑完且退出码为 0/)
+  assert.match(section, /整体核对（项目级命令检查，不占 AC 编号）/)
+  assert.match(section, /证明了什么：整体核对：node --test 退出码 0 且输出 all ok/)
+  assert.match(section, /没证明什么：整体核对：没验证浏览器界面/)
+
+  const acceptanceDetail = projectDetail(done)
+  assert.equal(acceptanceDetail.decision.kind, 'confirm-acceptance')
+  assert.equal(acceptanceDetail.decision.overall.command, 'node --test')
+  assert.equal(acceptanceDetail.decision.overall.claims[0].text, OVERALL.proves)
+  assert.deepEqual(acceptanceDetail.acceptanceStage.checks, acceptanceDetail.decision.checks)
+  assert.deepEqual(acceptanceDetail.acceptanceStage.overall, acceptanceDetail.decision.overall)
 })

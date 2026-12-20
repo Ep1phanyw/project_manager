@@ -17,6 +17,7 @@ import { doctorReportForWorkspace, registerPanelRoutes } from '../lib/host.js'
 import { createProjectState } from '../lib/project-state.js'
 import { createFsStore } from '../lib/store.js'
 import { checked, judged, overallCheck } from './fixtures.js'
+import { REVIEW } from './world.js'
 
 /** 绝对路径要按平台取：CI 跑在 Linux 上，`C:\work` 在那边不是绝对路径。 */
 const WORKSPACE = process.platform === 'win32' ? 'C:\\work' : '/work'
@@ -1055,6 +1056,66 @@ test('整体核对改过：面板读到待批准计划与新声明；同源 appr
     assert.equal(reread.body.project.phase, 'executing')
     assert.equal(reread.body.project.verifyPending, false)
     assert.equal(reread.body.decision.kind, null)
+  } finally {
+    cleanup()
+  }
+})
+
+test('详情把最近检查与收尾材料（含当时声明快照）交给面板', async () => {
+  const { dir, cleanup } = temp()
+  try {
+    const state = createProjectState({
+      store: createFsStore(join(dir, '.scratch')),
+      runCommand: () => ({ code: 0, output: 'ok' }),
+      runChild: async () => ({
+        ok: true,
+        report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+      }),
+      runVerify: () => ({ ok: true, code: 0, output: 'ok' }),
+    })
+    assert.equal(
+      state.startProject({
+        name: 'demo',
+        goal: '做点事',
+        acceptance: checked(['能登录']),
+        verify: overallCheck('check'),
+      }).ok,
+      true,
+    )
+    state.submitPlan({
+      parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }],
+    })
+    state.approvePlan({ by: 'user' })
+    await state.dispatchNext()
+    assert.equal(state.verifyPart({ part: 'P1' }).ok, true)
+    assert.equal(state.acceptRun({ summary: '逐条跑过', evidence: ['test：全绿'] }).ok, true)
+
+    const api = createPanelApi()
+    const detail = await call(
+      api,
+      `${PANEL_PREFIX}/project?workspace=${encodeURIComponent(dir)}&name=demo`,
+    )
+
+    assert.equal(detail.status, 200)
+    assert.equal(detail.body.ok, true, detail.body.problem)
+    const latest = detail.body.parts[0].latestCheck.checks[0]
+    assert.equal(latest.stateLabel, '通过')
+    assert.equal(latest.claims[0].text, '命令 check 的退出码是 0（本次假执行器固定通过）')
+    assert.equal(latest.claims[1].text, '没有覆盖命令 check 之外的其它行为')
+    assert.match(latest.detail, /命令 check → 退出码 0/)
+
+    assert.equal(detail.body.decision.kind, 'confirm-acceptance')
+    assert.equal(
+      detail.body.decision.checks[0].claims[0].text,
+      '命令 check 的退出码是 0（本次假执行器固定通过）',
+    )
+    assert.equal(detail.body.decision.overall.id, '整体核对')
+    assert.equal(detail.body.decision.overall.command, 'check')
+    assert.equal(detail.body.decision.overall.claims[0].text, '命令 check 跑过且退出码为 0')
+
+    // 收尾进度与确认卡带同一份材料。
+    assert.deepEqual(detail.body.acceptanceStage.checks, detail.body.decision.checks)
+    assert.deepEqual(detail.body.acceptanceStage.overall, detail.body.decision.overall)
   } finally {
     cleanup()
   }

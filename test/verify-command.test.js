@@ -9,9 +9,10 @@ import assert from 'node:assert/strict'
 import { createProjectState } from '../lib/project-state.js'
 import { checkFingerprint } from '../lib/documents.js'
 import { formatApprovalMaterial, formatStatus } from '../lib/format.js'
+import { registerTools } from '../lib/tool-defs.js'
 import { memoryStore } from './memory-store.js'
-import { checked } from './fixtures.js'
-import { REVIEW } from './world.js'
+import { checked, judged } from './fixtures.js'
+import { REVIEW, approved } from './world.js'
 
 const AT = '2026-11-23T00:00:00.000Z'
 const AT1 = '2026-11-23T01:00:00.000Z'
@@ -577,4 +578,159 @@ test('批准材料与状态把整体核对的命令与两项声明摊给用户�
   assert.match(text, /整体核对：\n\s+检查：命令 node test\/run\.js/)
   assert.match(text, /证明了什么：node test\/run\.js 退出码 0 且输出 157 passed/)
   assert.match(text, /没证明什么：没验证真实 DSH 里的界面交互/)
+})
+
+// ── 整体核对的证据快照、manager_verify 的结果文案 ───────────
+
+/** 把一次真实的验收结果接到 manager_verify 工具上，检查模型看到的那段回话。 */
+function verifyToolFor(result) {
+  const list = []
+  registerTools({
+    ctx: { effect: (fn) => fn(), tools: { register: (definition) => list.push(definition) } },
+    stateFor: () => ({
+      verifyPart: () => result,
+      blockReport: () => result.blockReport ?? { ok: false, problem: '现在没有部分处于阻塞或在途' },
+    }),
+    deps: {
+      commandName: 'manager',
+      evidenceTypes: ['test'],
+      arming: { isArmed: () => true },
+      listProjects: async () => [],
+      takePendingNotices: async () => [],
+    },
+  })
+  return list.find((item) => item.name === 'manager_verify')
+}
+
+const DONE_REPORT = {
+  ok: true,
+  report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+}
+const VERIFY_PART = [
+  { title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] },
+]
+
+test('manager_verify 工具回话带着每条 AC 的结果与当时声明：通过 / 不通过 / 判断型', async () => {
+  // 通过：说清证明了什么、不证明什么，并保留原始明细。
+  const passBuilt = approved({
+    acceptance: checked(['能登录']),
+    parts: VERIFY_PART,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => DONE_REPORT,
+  })
+  await passBuilt.state.dispatchNext()
+  const passResult = passBuilt.state.verifyPart({ part: 'P1' })
+  assert.equal(passResult.verdict, 'accepted')
+  const passOut = await verifyToolFor(passResult).execute({ part: 'P1' }, { agent: { id: 's1' } })
+  assert.equal(passOut.ok, true)
+  assert.match(passOut.text, /部分 P1 验收通过/)
+  assert.match(passOut.text, /这次验收的每条结果与当时声明/)
+  assert.match(passOut.text, /AC-1 通过/)
+  assert.match(passOut.text, /证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）/)
+  assert.match(passOut.text, /没证明什么：没有覆盖命令 check 之外的其它行为/)
+  assert.match(passOut.text, /明细：命令 check → 退出码 0/)
+
+  // 不通过：说「本次未通过，因此没有证明它」，不能把声明摆成已成立。
+  const failBuilt = approved({
+    acceptance: checked(['能登录']),
+    parts: VERIFY_PART,
+    failing: ['check'],
+    runChild: async () => DONE_REPORT,
+  })
+  await failBuilt.state.dispatchNext()
+  const failResult = failBuilt.state.verifyPart({ part: 'P1' })
+  assert.equal(failResult.verdict, 'returned')
+  const failOut = await verifyToolFor(failResult).execute({ part: 'P1' }, { agent: { id: 's2' } })
+  assert.match(failOut.text, /部分 P1 验收不通过（AC-1）/)
+  assert.match(failOut.text, /AC-1 不通过/)
+  assert.match(failOut.text, /本次未通过，因此没有证明它/)
+  assert.match(failOut.text, /当时打算证明什么：命令 check 的退出码是 0（本次假执行器固定通过）/)
+  assert.match(failOut.text, /没证明什么：没有覆盖命令 check 之外的其它行为/)
+  assert.match(failOut.text, /退出码 1（期望 0）/)
+  assert.doesNotMatch(failOut.text, /(?:^|\s)证明了什么：/, '失败回话不能把未证明的写成已证明')
+
+  // 连续两次同样失败、被插件判定阻塞时，这一轮的失败明细也带声明快照。
+  await failBuilt.state.dispatchNext()
+  const blockedResult = failBuilt.state.verifyPart({ part: 'P1' })
+  assert.equal(blockedResult.blocked, true)
+  const blockedOut = await verifyToolFor({
+    ...blockedResult,
+    blockReport: failBuilt.state.blockReport({ project: 'demo' }),
+  }).execute({ part: 'P1' }, { agent: { id: 's2b' } })
+  assert.match(blockedOut.text, /判定阻塞/)
+  assert.match(blockedOut.text, /这次没通过的检查与当时声明/)
+  assert.match(blockedOut.text, /本次未通过，因此没有证明它/)
+
+  // 判断型：只提示「请你看什么」，不冒充机械通过。
+  const judgedBuilt = approved({
+    acceptance: judged(['界面好看']),
+    parts: VERIFY_PART,
+    runChild: async () => DONE_REPORT,
+  })
+  await judgedBuilt.state.dispatchNext()
+  const judgedResult = judgedBuilt.state.verifyPart({ part: 'P1' })
+  assert.equal(judgedResult.verdict, 'needs-user-verification')
+  const judgedOut = await verifyToolFor(judgedResult).execute(
+    { part: 'P1' },
+    { agent: { id: 's3' } },
+  )
+  assert.match(judgedOut.text, /部分 P1 检查全过，等你确认：AC-1/)
+  assert.match(judgedOut.text, /AC-1 待你确认/)
+  assert.match(judgedOut.text, /请你看什么：请用户亲眼确认「界面好看」是否成立/)
+  assert.match(judgedOut.text, /不算机械通过/)
+  assert.doesNotMatch(judgedOut.text, /AC-1 通过/)
+  assert.doesNotMatch(judgedOut.text, /\[声明\]/)
+})
+
+test('收尾记录把整体核对单独写一条，收尾确认卡与状态也摊开它的声明', async () => {
+  const { state, store } = approvedWithVerify()
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1', reason: '对上' }).ok, true)
+
+  const result = state.acceptRun({ summary: '逐条跑过', evidence: ['test：我跑了'] })
+  assert.equal(result.ok, true, result.problem)
+
+  const raw = store.read('demo').acceptanceRun
+  assert.match(raw, /### 整体核对/)
+  assert.match(raw, /  - 命令：node test\/run\.js/)
+  assert.match(raw, /  - 结果：通过（退出码 0）/)
+  assert.ok(raw.includes(`  - 证明了什么：${OVERALL.proves}`))
+  assert.ok(raw.includes(`  - 没证明什么：${OVERALL.notProves}`))
+  assert.ok(
+    raw.includes('[声明] 证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）'),
+    'AC 检查的快照也写进收尾记录',
+  )
+
+  const { project } = state.status()
+  const record = project.acceptanceRun.at(-1)
+  assert.deepEqual(record.overall, {
+    command: 'node test/run.js',
+    ok: true,
+    code: 0,
+    snapshot: { kind: 'machine', proves: OVERALL.proves, notProves: OVERALL.notProves },
+  })
+  assert.deepEqual(record.checks.map((item) => item.id), ['AC-1'], '整体核对不冒充 AC 检查')
+
+  assert.equal(project.decision.kind, 'confirm-acceptance')
+  assert.equal(project.decision.overall.id, '整体核对')
+  assert.equal(project.decision.overall.command, 'node test/run.js')
+  assert.deepEqual(
+    project.decision.overall.claims.map((claim) => [claim.label, claim.text]),
+    [
+      ['证明了什么', OVERALL.proves],
+      ['没证明什么', OVERALL.notProves],
+    ],
+  )
+  assert.equal(
+    project.decision.checks[0].claims[0].text,
+    '命令 check 的退出码是 0（本次假执行器固定通过）',
+  )
+  assert.deepEqual(project.acceptanceStage.overall, project.decision.overall)
+  assert.deepEqual(project.acceptanceStage.checks, project.decision.checks)
+
+  const text = formatStatus(project)
+  assert.match(text, /最近一次收尾验收重跑的检查与当时声明/)
+  assert.match(text, /整体核对（项目级命令检查，不占 AC 编号）/)
+  assert.ok(text.includes(`证明了什么：${OVERALL.proves}`))
+  assert.ok(text.includes(`没证明什么：${OVERALL.notProves}`))
 })

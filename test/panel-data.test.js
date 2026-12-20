@@ -430,3 +430,143 @@ test('旧整体核对只有命令：面板标「旧检查」并提示先补声�
   // 旧项目还在已批准状态：没有新的待批准计划卡，只在标准区与状态里点名缺声明。
   assert.equal(detail.decision.kind, null)
 })
+
+// ── 最近检查与确认卡：结果 + 当时声明快照 ────────────────────
+
+test('部分详情带最近一次检查的结果与声明快照，和确认卡是同一份材料', async () => {
+  const store = memoryStore()
+  const state = createProjectState({
+    store,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => ({
+      ok: true,
+      report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+    }),
+  })
+  state.startProject({ name: 'demo', goal: '把界面做出来', acceptance: judged(['界面好看']) })
+  state.submitPlan({
+    parts: [{ title: '做界面', files: ['src/ui.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  state.approvePlan({ by: 'user' })
+  await state.dispatchNext({})
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+
+  const detail = projectDetail(state.status().project)
+  const latestCheck = detail.parts[0].latestCheck
+
+  assert.equal(latestCheck.attempt, 1)
+  assert.equal(latestCheck.status, 'needs-user-verification')
+  assert.equal(latestCheck.statusLabel, '待确认')
+  assert.equal(latestCheck.checks.length, 1)
+  const check = latestCheck.checks[0]
+  assert.equal(check.stateLabel, '待你确认')
+  assert.equal(check.oldSnapshot, false)
+  assert.match(check.note, /不算机械通过/)
+  assert.deepEqual(
+    check.claims.map((claim) => [claim.label, claim.text]),
+    [['请你看什么', '请用户亲眼确认「界面好看」是否成立']],
+  )
+  assert.match(check.detail, /判断型：留给你亲眼判断/)
+  // 裁决卡（待确认候选）与部分详情的最近检查是同一份材料。
+  assert.deepEqual(detail.decision.checks[0], check)
+})
+
+test('旧记录的检查没有声明快照：详情标「旧记录未保存检查声明」，不回填当前声明', () => {
+  const store = memoryStore()
+  const state = createProjectState({
+    store,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => null,
+  })
+  state.startProject({ name: 'demo', goal: '把登录做出来', acceptance: checked(['能登录']) })
+  state.submitPlan({
+    parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  state.approvePlan({ by: 'user' })
+  store.write('demo', {
+    parts: [
+      '# 部分记录',
+      '',
+      '## [P1] 第 1 次 · 2026-11-23T06:00:00.000Z',
+      '',
+      '- 状态：done',
+      '',
+      '### 摘要',
+      '',
+      '  做完了',
+      '',
+      '### 证据',
+      '',
+      '  - test：全绿',
+      '',
+      '## [P1] 第 1 次 · 2026-11-23T06:00:00.000Z',
+      '',
+      '- 状态：accepted',
+      '',
+      '### 理由',
+      '',
+      '  检查全过：AC-1',
+      '',
+      '### 检查',
+      '',
+      '  - AC-1 通过：命令 check → 退出码 0（期望 0）',
+      '    输出：ok',
+      '',
+    ].join('\n'),
+  })
+
+  const detail = projectDetail(state.status().project)
+  assert.equal(detail.parts[0].statusLabel, '验收通过')
+  const check = detail.parts[0].latestCheck.checks[0]
+  assert.equal(check.oldSnapshot, true)
+  assert.equal(check.stateLabel, '通过')
+  assert.equal(check.claims[0].label, '检查声明')
+  assert.equal(check.claims[0].text, '旧记录未保存检查声明')
+  assert.match(check.note, /旧记录没有保存当时的检查声明/)
+  assert.doesNotMatch(
+    JSON.stringify(detail.parts[0].latestCheck),
+    /本次假执行器固定通过/,
+    '不回填当前验收标准里的声明',
+  )
+})
+
+test('收尾验收的 AC 检查与整体核对快照进详情，确认卡与进度带同一份材料', async () => {
+  const store = memoryStore()
+  const state = createProjectState({
+    store,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => ({
+      ok: true,
+      report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+    }),
+    runVerify: () => ({ ok: true, code: 0, output: 'ok' }),
+  })
+  state.startProject({
+    name: 'demo',
+    goal: '把登录做出来',
+    acceptance: checked(['能登录']),
+    verify: overallCheck('check'),
+  })
+  state.submitPlan({
+    parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  state.approvePlan({ by: 'user' })
+  await state.dispatchNext()
+  state.verifyPart({ part: 'P1' })
+  assert.equal(state.acceptRun({ summary: '逐条跑过', evidence: ['test：全绿'] }).ok, true)
+
+  const detail = projectDetail(state.status().project)
+  assert.equal(detail.decision.kind, 'confirm-acceptance')
+  assert.deepEqual(detail.decision.checks, detail.acceptanceStage.checks)
+  assert.deepEqual(detail.decision.overall, detail.acceptanceStage.overall)
+  assert.equal(
+    detail.decision.checks[0].claims[0].text,
+    '命令 check 的退出码是 0（本次假执行器固定通过）',
+  )
+  assert.equal(detail.decision.overall.id, '整体核对')
+  assert.equal(detail.decision.overall.command, 'check')
+  assert.deepEqual(
+    detail.decision.overall.claims.map((claim) => claim.label),
+    ['证明了什么', '没证明什么'],
+  )
+})

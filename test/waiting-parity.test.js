@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { REPORTS, approved, twoParts, writeRecords } from './world.js'
+import { formatStatus } from '../lib/format.js'
+import { projectDetail } from '../lib/panel-data.js'
+import { judged } from './fixtures.js'
+import { REPORTS, REVIEW, approved, twoParts, writeRecords } from './world.js'
 
 /**
  * 同一份判定必须只有一套话：裁决（decision.js）与状态机的闸门都走 `waitingOf`。
@@ -66,3 +69,48 @@ test('多个部分同时在等确认：裁决逐条列候选，状态机要求�
   assert.equal(after.decision.partId, 'P1')
 })
 
+test('多个部分同时待确认：状态文本与面板候选带的是同一份检查结果与声明快照', async () => {
+  const { state } = approved({
+    acceptance: judged(['甲界面好看', '乙界面好看']),
+    parts: [
+      { title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] },
+      { title: '乙', files: ['b.js'], evidence: 'test', covers: ['AC-2'] },
+    ],
+    runChild: async () => ({
+      ok: true,
+      report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+    }),
+  })
+  await state.dispatchAll()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+  assert.equal(state.verifyPart({ part: 'P2' }).verdict, 'needs-user-verification')
+
+  const { project } = state.status()
+  assert.equal(project.decision.kind, 'confirm-part')
+  assert.deepEqual(
+    project.decision.candidates.map((item) => item.partId),
+    ['P1', 'P2'],
+  )
+  assert.deepEqual(
+    project.decision.candidates.map((item) => item.checks[0].claims[0].text),
+    [
+      '请用户亲眼确认「甲界面好看」是否成立',
+      '请用户亲眼确认「乙界面好看」是否成立',
+    ],
+  )
+
+  const text = formatStatus(project)
+  for (const claim of [
+    '请你看什么：请用户亲眼确认「甲界面好看」是否成立',
+    '请你看什么：请用户亲眼确认「乙界面好看」是否成立',
+  ]) {
+    assert.ok(text.includes(claim), `状态文本要带：${claim}`)
+  }
+
+  const detail = projectDetail(project)
+  assert.deepEqual(
+    detail.decision.candidates.map((item) => item.checks),
+    project.decision.candidates.map((item) => item.checks),
+    '面板与状态读同一份候选材料',
+  )
+})

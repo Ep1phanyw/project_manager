@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
+import { checkResultView, overallResultView } from '../lib/checks.js'
+
 /**
  * 浏览器半的第一批测试。
  *
@@ -1287,4 +1289,216 @@ test('计划批准卡摊开整体核对；重批时说明只重钉整体核对�
   assert.match(text, /AC-1/)
   assert.match(text, /同意计划 = 同意每条检查及其声明/)
   assert.match(text, /同意，开始执行/)
+})
+
+// ── 最近检查与确认卡：结果 + 当时声明快照 ────────────────────
+
+const PASS_VIEW = checkResultView({
+  id: 'AC-1',
+  ok: true,
+  detail: '命令 check → 退出码 0（期望 0）\n输出：ok',
+  snapshot: { kind: 'machine', proves: '命令 check 退出码 0', notProves: '没验证界面' },
+})
+const FAIL_VIEW = checkResultView({
+  id: 'AC-1',
+  ok: false,
+  detail: '命令 check → 退出码 1（期望 0）\n输出：boom',
+  snapshot: { kind: 'machine', proves: '命令 check 退出码 0', notProves: '没验证界面' },
+})
+const JUDGED_VIEW = checkResultView({
+  id: 'AC-2',
+  ok: true,
+  judged: true,
+  detail: '判断型：留给你亲眼判断',
+  snapshot: { kind: 'judgement', lookFor: '打开面板看按钮文案' },
+})
+const OLD_VIEW = checkResultView({
+  id: 'AC-1',
+  ok: true,
+  detail: '命令 check → 退出码 0（期望 0）',
+})
+
+function aPart(latestCheck) {
+  return {
+    id: 'P1',
+    title: '做登录页',
+    evidence: 'test',
+    files: ['a.js'],
+    dependsOn: [],
+    status: 'accepted',
+    statusLabel: '验收通过',
+    attempts: 1,
+    stray: [],
+    strayUnreliable: false,
+    strayUnchecked: false,
+    review: { architecture: [], standards: [], spec: [] },
+    latestCheck,
+  }
+}
+
+function idleGate() {
+  return {
+    mode: 'idle',
+    reason: '',
+    busy: false,
+    result: null,
+    setMode: noop,
+    setReason: noop,
+    submit: noop,
+  }
+}
+
+test('分成哪几块活：最近一次检查画出结果、当时声明与旧记录标记', () => {
+  const fresh = textOf(
+    pure.renderParts([
+      aPart({
+        attempt: 1,
+        at: '2026-11-23T06:00:00.000Z',
+        status: 'accepted',
+        statusLabel: '验收通过',
+        checks: [PASS_VIEW],
+      }),
+    ]),
+  )
+  assert.match(fresh, /最近一次检查（第 1 次 · 验收通过）/)
+  assert.match(fresh, /AC-1\s+通过/)
+  assert.match(fresh, /证明了什么：命令 check 退出码 0/)
+  assert.match(fresh, /没证明什么：没验证界面/)
+  assert.match(fresh, /明细：命令 check → 退出码 0/)
+
+  const old = textOf(
+    pure.renderParts([
+      aPart({ attempt: 1, status: 'accepted', statusLabel: '验收通过', checks: [OLD_VIEW] }),
+    ]),
+  )
+  assert.match(old, /旧记录未保存检查声明/)
+  assert.match(old, /旧记录没有保存当时的检查声明/)
+  assert.doesNotMatch(old, /本次通过：检查证明的是/)
+
+  const failed = textOf(
+    pure.renderParts([
+      aPart({ attempt: 1, status: 'returned', statusLabel: '验收不通过', checks: [FAIL_VIEW] }),
+    ]),
+  )
+  assert.match(failed, /AC-1\s+不通过/)
+  assert.match(failed, /当时打算证明什么：命令 check 退出码 0/)
+  assert.match(failed, /本次未通过，因此没有证明它/)
+  assert.doesNotMatch(failed, /(?:^|\s)证明了什么：/, '失败时不能把未证明的写成已证明')
+})
+
+test('待确认卡摊开当时检查结果与声明快照：判断型只提示请你看什么', () => {
+  const detail = {
+    decision: {
+      kind: 'confirm-part',
+      partId: 'P1',
+      title: '做界面',
+      summary: '检查全过，待你确认：AC-2',
+      evidence: ['docs/a.png'],
+      checks: [PASS_VIEW, JUDGED_VIEW],
+      actions: {
+        yes: { action: 'confirmPart', partId: 'P1' },
+        no: { action: 'declinePart', partId: 'P1', requiresReason: true },
+      },
+    },
+  }
+
+  const spec = pure.gateSpec(detail)
+  assert.equal(spec.checks.length, 2)
+  assert.equal(spec.checks[1].stateLabel, '待你确认')
+
+  const text = textOf(pure.renderGate(detail, idleGate()))
+  assert.match(text, /AC-1\s+通过/)
+  assert.match(text, /证明了什么：命令 check 退出码 0/)
+  assert.match(text, /没证明什么：没验证界面/)
+  assert.match(text, /AC-2\s+待你确认/)
+  assert.match(text, /请你看什么：打开面板看按钮文案/)
+  assert.doesNotMatch(text, /AC-2 通过/)
+  assert.match(text, /确认完成/)
+})
+
+test('多块活同时待确认：每张卡各带自己的检查结果与声明快照，不只给第一块', () => {
+  const detail = {
+    decision: {
+      kind: 'confirm-part',
+      candidates: [
+        { partId: 'P1', title: '甲', summary: '甲好了', evidence: [], checks: [PASS_VIEW] },
+        { partId: 'P2', title: '乙', summary: '乙好了', evidence: [], checks: [JUDGED_VIEW] },
+      ],
+      actions: {
+        yes: { action: 'confirmPart' },
+        no: { action: 'declinePart', requiresReason: true },
+      },
+    },
+  }
+
+  const spec = pure.gateSpec(detail)
+  assert.equal(spec.cards.length, 2)
+  assert.deepEqual(
+    spec.cards.map((card) => [card.partId, card.checks.length]),
+    [
+      ['P1', 1],
+      ['P2', 1],
+    ],
+  )
+  assert.deepEqual(
+    spec.cards.map((card) => card.checks[0].id),
+    ['AC-1', 'AC-2'],
+  )
+
+  const text = textOf(pure.renderGate(detail, idleGate()))
+  assert.match(text, /证明了什么：命令 check 退出码 0/)
+  assert.match(text, /请你看什么：打开面板看按钮文案/)
+})
+
+test('收尾确认卡与收尾进度都画出 AC 检查与整体核对的声明快照', () => {
+  const overall = overallResultView({
+    command: 'check',
+    ok: true,
+    code: 0,
+    snapshot: {
+      kind: 'machine',
+      proves: '整体核对：check 退出码 0',
+      notProves: '整体核对没验证真实界面',
+    },
+  })
+  const detail = {
+    decision: {
+      kind: 'confirm-acceptance',
+      summary: '逐条跑过',
+      evidence: ['test：全绿'],
+      checks: [PASS_VIEW],
+      overall,
+      actions: {
+        yes: { action: 'acceptProject' },
+        no: { action: 'declineAcceptance', requiresReason: true },
+      },
+    },
+  }
+
+  const spec = pure.gateSpec(detail)
+  assert.equal(spec.checks.length, 1)
+  assert.equal(spec.overall.command, 'check')
+  assert.equal(spec.overall.id, '整体核对')
+
+  const text = textOf(pure.renderGate(detail, idleGate()))
+  assert.match(text, /AC-1\s+通过/)
+  assert.match(text, /证明了什么：命令 check 退出码 0/)
+  assert.match(text, /整体核对\s+通过/)
+  assert.match(text, /证明了什么：整体核对：check 退出码 0/)
+  assert.match(text, /没证明什么：整体核对没验证真实界面/)
+  assert.match(text, /确认，项目完成/)
+
+  const stageText = textOf(
+    pure.renderAcceptance({
+      state: 'pending-confirmation',
+      summary: '逐条跑过',
+      evidence: ['test：全绿'],
+      checks: [PASS_VIEW],
+      overall,
+    }),
+  )
+  assert.match(stageText, /最近一次收尾验收重跑的检查与当时声明/)
+  assert.match(stageText, /AC-1\s+通过/)
+  assert.match(stageText, /整体核对（项目级命令检查，不占 AC 编号）/)
+  assert.match(stageText, /证明了什么：整体核对：check 退出码 0/)
 })
