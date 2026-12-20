@@ -988,14 +988,59 @@ test('状态与批准回话摊开检查声明；单独批准列出这次收下�
       ),
       'utf8',
     )
+    // 状态里要能看到刚改过的新声明原文 —— 不能只报一句「待批准」。
     const changed = await commands[0].handler({ rawInput: 'status', agent })
-    assert.match(changed.text, /这条的核对方法刚改过|待批准|还没批准/)
+    assert.match(changed.text, /待批准（检查或声明刚改过）/)
+    assert.match(changed.text, /证明了什么：命令 check 的退出码是 0，且输出里有通过字样/)
+    assert.match(changed.text, /没证明什么：没有覆盖命令 check 之外的其它行为/)
 
     const approvedAgain = await commands[0].handler({ rawInput: 'approve-criteria AC-1', agent })
     assert.equal(approvedAgain.kind, 'success', approvedAgain.text)
     assert.match(approvedAgain.text, /已批准这些标准的检查：AC-1/)
     assert.match(approvedAgain.text, /证明了什么：命令 check 的退出码是 0，且输出里有通过字样/)
     assert.match(approvedAgain.text, /没证明什么：没有覆盖命令 check 之外的其它行为/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('/manager approve 拒绝缺声明的计划并点名，不写批准；状态里标成旧检查', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const { tools, commands, agent } = await installArmed(workspace.dir)
+    const start = tools.find((tool) => tool.name === 'manager_start')
+    const plan = tools.find((tool) => tool.name === 'manager_plan')
+    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
+    await plan.execute(
+      { parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
+      { agent },
+    )
+
+    // 把两条声明抹掉：读回成没有声明的旧检查（格式仍是 2，不迁移、不补默认文案）。
+    const acceptancePath = join(workspace.dir, '.scratch', 'demo', 'acceptance.md')
+    const legacy = readFileSync(acceptancePath, 'utf8')
+      .split('\n')
+      .filter((line) => !/^- (证明了什么|没证明什么|请你看什么)：/.test(line))
+      .join('\n')
+    writeFileSync(acceptancePath, legacy, 'utf8')
+    const projectPath = join(workspace.dir, '.scratch', 'demo', 'project.md')
+    const before = readFileSync(projectPath, 'utf8')
+
+    const refused = await commands[0].handler({ rawInput: 'approve', agent })
+    assert.equal(refused.kind, 'error')
+    assert.match(refused.text, /一条/)
+    assert.match(refused.text, /证明了什么/)
+    assert.match(refused.text, /没证明什么/)
+    assert.match(refused.text, /approve-criteria|approve 批准计划/)
+    assert.equal(readFileSync(projectPath, 'utf8'), before, '拒绝时一字不写，不落批准记录')
+
+    const status = await commands[0].handler({ rawInput: 'status', agent })
+    assert.match(status.text, /证明了什么：未声明证明范围（旧检查）/)
+    assert.match(status.text, /没证明什么：未声明证明范围（旧检查）/)
+    assert.match(status.text, /缺检查声明：AC-1/)
+    assert.match(status.text, /阶段：待批准/)
+    assert.match(before, /格式：2/)
+    assert.match(readFileSync(acceptancePath, 'utf8'), /^# 验收标准/m)
   } finally {
     workspace.cleanup()
   }

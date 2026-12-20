@@ -1549,3 +1549,137 @@ test('作废的旧结果：部分标需重验并说明，收尾进度写明旧�
   assert.match(stageText, /证明了什么：命令 check 退出码 0/)
   assert.match(stageText, /证明了什么：整体核对：check 退出码 0/)
 })
+
+// ── 旧项目缺声明：标准区 / 计划卡 / 确认卡都不能冒充已声明或能点头 ──
+
+const MISSING_CLAIM = [
+  { key: 'proves', label: '证明了什么', text: '未声明证明范围（旧检查）', missing: true },
+  { key: 'notProves', label: '没证明什么', text: '未声明证明范围（旧检查）', missing: true },
+]
+
+test('旧项目缺声明：标准区点出旧检查与补齐路径，更多操作说明暂无可批准项', () => {
+  const criteria = [
+    {
+      id: 'AC-1',
+      text: '能登录',
+      check: '命令 check',
+      covering: ['P1'],
+      pendingApproval: false,
+      claims: MISSING_CLAIM,
+    },
+  ]
+
+  const text = textOf(pure.renderCriteria(criteria, [], null, false))
+  assert.match(text, /证明了什么：未声明证明范围（旧检查）/)
+  assert.match(text, /没证明什么：未声明证明范围（旧检查）/)
+  assert.match(text, /这条还是旧检查，没写检查声明/)
+  assert.match(text, /先补写「证明了什么 \/ 没证明什么 \/ 请你看什么」/)
+  assert.match(text, /补全并批准之前不能验收，也不能收尾/)
+
+  // 计划已批准、还缺声明：更多操作里没有可勾选的待批准项，但要把原因与下一步说清。
+  const approve = pure.moreActions().filter((action) => action.action === 'approveCriteria')[0]
+  const view = pure.moreConfirmView({
+    spec: approve,
+    detail: { criteria, project: { missingClaims: ['AC-1'] } },
+    pending: pure.pendingCriteriaIds({ criteria }),
+    picked: [],
+    reason: '',
+    busy: false,
+    result: null,
+    onToggle: noop,
+    onReason: noop,
+    onConfirm: noop,
+    onCancel: noop,
+  })
+  const confirmText = textOf(view)
+  assert.match(confirmText, /这些旧检查还缺声明，暂时没有能批准的：AC-1/)
+  assert.match(confirmText, /先补写「证明了什么 \/ 没证明什么 \/ 请你看什么」/)
+  assert.match(confirmText, /缺声明的条目不能被批准/)
+})
+
+test('旧项目缺声明：计划批准卡与确认卡照实说不能点头，不把旧材料说成已声明', () => {
+  const plan = {
+    decision: {
+      kind: 'approve-plan',
+      partsCount: 1,
+      criteriaCount: 1,
+      criteria: [{ id: 'AC-1', text: '能登录', check: '命令 check', claims: MISSING_CLAIM }],
+      missingClaims: ['AC-1'],
+      actions: {
+        yes: { action: 'approvePlan' },
+        no: { action: 'rejectPlan', requiresReason: true },
+      },
+    },
+  }
+  let spec = pure.gateSpec(plan)
+  assert.deepEqual(spec.missingClaims, ['AC-1'])
+  assert.match(spec.text, /其中这些标准还是旧检查、缺检查声明：AC-1/)
+  assert.match(spec.text, /补写后用 \/manager approve 批准计划，计划会一次收下每条检查及其声明/)
+  assert.match(textOf(pure.renderGate(plan, idleGate())), /这条还是旧检查，没写检查声明|缺检查声明/)
+
+  const part = {
+    kind: 'confirm-part',
+    partId: 'P1',
+    title: '做界面',
+    summary: '检查全过，待你确认：AC-1',
+    evidence: [],
+    checks: [JUDGED_VIEW],
+    missingClaims: ['AC-1'],
+    actions: {
+      yes: { action: 'confirmPart', partId: 'P1' },
+      no: { action: 'declinePart', partId: 'P1', requiresReason: true },
+    },
+  }
+  spec = pure.gateSpec({ decision: part })
+  assert.match(spec.text, /有旧检查还缺声明（AC-1）/)
+  assert.match(spec.text, /补齐前不能按旧材料确认/)
+  let text = textOf(pure.renderGate({ decision: part }, idleGate()))
+  assert.match(text, /请你看什么：打开面板看按钮文案/)
+  assert.match(text, /这次确认依据的检查里，AC-1 还是旧检查、缺检查声明/)
+  assert.match(text, /现在不能按旧材料确认/)
+
+  const acceptance = {
+    kind: 'confirm-acceptance',
+    summary: '逐条跑过',
+    evidence: ['test：全绿'],
+    checks: [PASS_VIEW],
+    missingClaims: ['AC-1'],
+    actions: {
+      yes: { action: 'acceptProject' },
+      no: { action: 'declineAcceptance', requiresReason: true },
+    },
+  }
+  spec = pure.gateSpec({ decision: acceptance })
+  assert.match(spec.text, /这些标准还是缺声明的旧检查（AC-1）/)
+  assert.match(spec.text, /再重新跑一遍收尾验收/)
+  text = textOf(pure.renderGate({ decision: acceptance }, idleGate()))
+  assert.match(text, /这次收尾确认依据的检查里，AC-1 还是旧检查、缺检查声明/)
+  assert.match(text, /现在不能按旧结果确认/)
+})
+
+test('旧项目缺声明：多块活同时等确认时每个候选只带自己覆盖的缺声明', () => {
+  const detail = {
+    decision: {
+      kind: 'confirm-part',
+      candidates: [
+        { partId: 'P1', title: '甲', summary: '甲好了', evidence: [], checks: [PASS_VIEW], missingClaims: ['AC-1'] },
+        { partId: 'P2', title: '乙', summary: '乙好了', evidence: [], checks: [PASS_VIEW], missingClaims: [] },
+      ],
+      missingClaims: ['AC-1'],
+      actions: {
+        yes: { action: 'confirmPart' },
+        no: { action: 'declinePart', requiresReason: true },
+      },
+    },
+  }
+
+  const spec = pure.gateSpec(detail)
+  assert.deepEqual(
+    spec.cards.map((card) => card.missingClaims),
+    [['AC-1'], []],
+  )
+  const text = textOf(pure.renderGate(detail, idleGate()))
+  assert.match(text, /有旧检查还缺声明（AC-1）/)
+  assert.equal((text.match(/这块活覆盖的 AC-1 还是旧检查、缺检查声明/g) ?? []).length, 1)
+  assert.doesNotMatch(text, /这块活覆盖的 P2/)
+})

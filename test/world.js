@@ -11,6 +11,7 @@
  */
 
 import { createProjectState } from '../lib/project-state.js'
+import { checkFingerprint, parseAcceptance } from '../lib/documents.js'
 import { memoryStore } from './memory-store.js'
 
 export const AT = '2026-11-23T06:00:00.000Z'
@@ -127,16 +128,22 @@ export function world({
 }
 
 /** 只建了项目、还没提交计划：验「计划本身哪里会被拒」的用例从这儿起。 */
-export function started({ name = 'demo', goal = '做点事', acceptance = ACCEPTANCE, ...options } = {}) {
+export function started({
+  name = 'demo',
+  goal = '做点事',
+  acceptance = ACCEPTANCE,
+  verify = undefined,
+  ...options
+} = {}) {
   const built = world(options)
-  const result = built.state.startProject({ name, goal, acceptance })
+  const result = built.state.startProject({ name, goal, acceptance, ...(verify ? { verify } : {}) })
   if (!result.ok) throw new Error(`world: 建项目失败：${result.problem}`)
   return built
 }
 
 /** 已提交计划、还没批准：停在「待批准」。 */
-export function planned({ name = 'demo', goal = '做点事', acceptance = ACCEPTANCE, parts = ONE_PART, ...options } = {}) {
-  const built = started({ name, goal, acceptance, ...options })
+export function planned({ name = 'demo', goal = '做点事', acceptance = ACCEPTANCE, parts = ONE_PART, verify = undefined, ...options } = {}) {
+  const built = started({ name, goal, acceptance, verify, ...options })
   const result = built.state.submitPlan({ parts })
   if (!result.ok) throw new Error(`world: 提交计划失败：${result.problem}`)
   return built
@@ -226,4 +233,65 @@ export function recordingStore() {
       },
     },
   }
+}
+
+/** 去掉验收标准里的检查声明行：把一份新文件改回「0.8.1 的旧检查」。 */
+export function stripClaimLines(text) {
+  return text.replace(/^- (证明了什么|没证明什么|请你看什么)：.*\r?\n/gm, '')
+}
+
+/** 去掉记录里保存的声明快照行：把新记录改回 0.8.1 的旧证据（读成「旧记录未保存检查声明」）。 */
+export function stripSnapshotLines(text) {
+  return text.replace(/^[ \t]+\[声明\][^\r\n]*(?:\r?\n|$)/gm, '')
+}
+
+/** 把 project.md 里的 `## 标准` 整段去掉：老项目没有这一节，过去按「全部已批准」读。 */
+export function stripStandardSection(projectText) {
+  return projectText.replace(/\n## 标准\n\n(?:- .*\r?\n?)+/g, '\n')
+}
+
+/**
+ * 把盘上已批准的新项目改回「格式：2 的旧项目」：
+ * - 验收标准去掉所有检查声明；`## 标准` 的指纹按去掉声明后的检查重算（旧批准仍匹配），
+ *   只留下旧批准时间、清掉「变过」时间；
+ * - `standard: false` 时整段 `## 标准` 都不写（老项目按「全部已批准」读的那种）；
+ * - 有整体核对时去掉两项声明与整条「整体核对批准」记录；`overall: false` 时整段删掉。
+ *
+ * 不迁移、不改 `格式：2`、验收指纹与部分记录原样保留 —— 这正是升级插件后的旧项目。
+ */
+export function asLegacyProject(store, slug = 'demo', { standard = true, overall = true } = {}) {
+  const raw = store.read(slug)
+  const acceptance = stripClaimLines(raw.acceptance)
+  const items = parseAcceptance(acceptance)
+
+  let project = raw.project
+  if (standard) {
+    project = project.replace(/(## 标准\n\n)((?:- .*\r?\n?)+)/, (whole, head, body) => {
+      const lines = body
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => {
+          const match = /^- (AC-\d+) (\S+) (\S+) (\S+)$/.exec(line.trim())
+          if (!match) return line
+          const item = items.find((candidate) => candidate.id === match[1])
+          if (!item) return line
+          return `- ${item.id} ${checkFingerprint(item.check)} ${match[3]} -`
+        })
+      return head + lines.join('\n') + '\n'
+    })
+  } else {
+    project = stripStandardSection(project)
+  }
+
+  if (overall) {
+    project = project
+      .replace(/^整体核对批准：.*\r?\n/m, '')
+      .replace(/^证明了什么：.*\r?\n/m, '')
+      .replace(/^没证明什么：.*\r?\n/m, '')
+  } else {
+    project = project.replace(/\n## 核对\n\n(?:.+\r?\n?)+?(?=\n## |\n*$)/, '\n')
+  }
+
+  store.write(slug, { acceptance, project })
+  return store.read(slug)
 }

@@ -5,7 +5,7 @@ import { createProjectState } from '../lib/project-state.js'
 import { formatStatus } from '../lib/format.js'
 import { projectDetail } from '../lib/panel-data.js'
 import { memoryStore } from './memory-store.js'
-import { REVIEW, approved, manualClock } from './world.js'
+import { REVIEW, approved, asLegacyProject, manualClock, stripSnapshotLines } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -565,4 +565,82 @@ test('走整份计划重批也一样：变过的检查让旧结果作废，没�
   const next = state.nextPart()
   assert.equal(next.ok, true, next.problem)
   assert.equal(next.part.id, 'P1')
+})
+
+test('旧项目只补了一部分声明：带编号只批准写全的那条，缺声明的仍被点名挡住', async () => {
+  const clock = manualClock()
+  const { store, state } = approved({
+    now: clock.now,
+    acceptance: [criterion('甲', 'check-a'), criterion('乙', 'check-b')],
+    parts: [
+      { title: '做甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] },
+      { title: '做乙', files: ['b.js'], evidence: 'test', covers: ['AC-2'] },
+    ],
+    runChild: async () => DONE,
+    preRun: false,
+  })
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'accepted')
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P2' }).verdict, 'accepted')
+
+  // 回到没有声明、没有 `## 标准`、旧记录没有快照的 0.8.1 旧项目。
+  asLegacyProject(store, 'demo', { standard: false, overall: false })
+  store.write('demo', { parts: stripSnapshotLines(store.read('demo').parts) })
+
+  // 主对话只给 AC-2 补了声明：AC-1 还是没声明的旧检查。
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '- 检查：命令 check-b\n- 期望退出码：0\n- 允许空输出：是\n',
+        '- 检查：命令 check-b\n- 期望退出码：0\n- 允许空输出：是\n- 证明了什么：命令 check-b 跑完且退出码为 0\n- 没证明什么：没有覆盖这条命令之外的其它行为\n',
+      ),
+  })
+
+  let project = state.status('demo').project
+  assert.deepEqual(project.missingClaims, ['AC-1'])
+  assert.deepEqual(project.pendingCriteria, ['AC-2'], '写了声明的旧检查必须有批准记录')
+  assert.equal(project.partStatus.P1, 'accepted', '还没批准任何一条，旧结果先不动')
+  let text = formatStatus(project)
+  assert.match(text, /缺检查声明：AC-1/)
+  assert.match(text, /待批准的检查：AC-2/)
+
+  // 不带编号（含缺声明的 AC-1）与点名 AC-1：都被拒，且一字不写。
+  const before = JSON.stringify(store.read('demo'))
+  for (const result of [
+    state.approveCriteria({ by: 'user' }),
+    state.approveCriteria({ by: 'user', ids: ['AC-1'] }),
+  ]) {
+    assert.equal(result.ok, false)
+    assert.match(result.problem, /AC-1/)
+    assert.match(result.problem, /证明了什么/)
+    assert.match(result.problem, /没证明什么/)
+  }
+  assert.equal(JSON.stringify(store.read('demo')), before, '被拒时一字不写')
+
+  // 带编号只批准写全声明的 AC-2：它覆盖的旧通过部分变成「需重验」，AC-1 原样。
+  clock.tick()
+  const one = state.approveCriteria({ by: 'user', ids: ['AC-2'] })
+  assert.equal(one.ok, true, one.problem)
+  assert.deepEqual(one.ids, ['AC-2'])
+  project = state.status('demo').project
+  assert.deepEqual(project.missingClaims, ['AC-1'])
+  assert.equal(project.partStatus.P1, 'accepted')
+  assert.equal(project.partStatus.P2, 'needs-reverify')
+  assert.equal(project.verified.has('P2'), false)
+  text = formatStatus(project)
+  assert.match(text, /缺检查声明：AC-1/)
+  assert.match(text, /按旧检查验过，需重验/)
+  assert.match(projectDetail(project).criteria[0].claims[0].text, /未声明证明范围（旧检查）/)
+  assert.equal(projectDetail(project).criteria[1].pendingApproval, false)
+
+  // AC-1 没补齐前，验收仍被挡住 —— 哪怕 P2 已经重新派分、拿到候选完成回报。
+  clock.tick()
+  assert.equal(state.nextPart().part.id, 'P2', '没被缺声明挡住的是待重验的 P2')
+  assert.equal((await state.dispatchNext()).ok, true)
+  const verified = state.verifyPart({ part: 'P2' })
+  assert.equal(verified.ok, false)
+  assert.match(verified.problem, /AC-1/)
+  assert.match(verified.problem, /缺声明/)
 })

@@ -756,6 +756,8 @@ window.__ModuleLoader__.load({
       const result = view.result || null
       const texts = {}
       const claimsById = {}
+      const missingClaims =
+        (((view.detail || {}).project || {}).missingClaims) || []
       ;((view.detail && view.detail.criteria) || []).forEach(function (item) {
         if (item && item.id) {
           texts[item.id] = item.text || ''
@@ -777,7 +779,11 @@ window.__ModuleLoader__.load({
               'div',
               null,
               pending.length === 0
-                ? h('p', { className: 'pp-quiet' }, '现在没有要重新批准的核对方法。')
+                ? h('p', { className: 'pp-quiet' },
+                    missingClaims.length > 0
+                      ? '这些旧检查还缺声明，暂时没有能批准的：' + missingClaims.join('、') +
+                        '。先补写「证明了什么 / 没证明什么 / 请你看什么」；计划待批准时补写后直接批准计划，计划已批准过的再回来逐条批准；缺声明的条目不能被批准。'
+                      : '现在没有要重新批准的核对方法。')
                 : h(
                     'div',
                     null,
@@ -1162,6 +1168,11 @@ window.__ModuleLoader__.load({
               '怎么核对：' + item.check + ' · 由哪块活来保证：' + covering,
             ),
             claimNodes(item.claims, { marginTop: 2 }),
+            (item.claims || []).some(function (claim) {
+              return claim && claim.missing === true
+            })
+              ? h('div', { className: 'pp-problem' }, '这条还是旧检查，没写检查声明：先补写「证明了什么 / 没证明什么 / 请你看什么」；计划待批准时补写后随计划一起批准，计划已批准过的用「只批准某条的核对方法」批准；补全并批准之前不能验收，也不能收尾。')
+              : null,
             item.pendingApproval
               ? h('div', { className: 'pp-problem' }, '这条的核对方法刚改过，还没批准：现在活交不出去，也验不了。在下面「更多操作」里点「只批准某条的核对方法」批一下就行。')
               : null,
@@ -1410,6 +1421,14 @@ window.__ModuleLoader__.load({
         if (decision.verifyPending === true) {
           text += ' 整体核对刚改过，所以这次要重新批准计划；已有逐条检查的批准与「需重验」状态不会被重置。'
         }
+        if ((decision.missingClaims || []).length > 0) {
+          text +=
+            ' 其中这些标准还是旧检查、缺检查声明：' + decision.missingClaims.join('、') +
+            '。先在 acceptance.md 补写声明（不改标准正文）；' +
+            (decision.verifyPending === true
+              ? '补写后用 /manager approve 重新批准计划（只重钉整体核对），随后 AC 检查若仍待批准，再用 /manager approve-criteria 逐条批准。'
+              : '补写后用 /manager approve 批准计划，计划会一次收下每条检查及其声明。')
+        }
         return (
           text +
           '每条检查及其声明列在下面，同意计划 = 同意每条检查及其声明。点头之后就开始把活交给子对话去做；打回要写理由。'
@@ -1422,11 +1441,26 @@ window.__ModuleLoader__.load({
           : '这块活卡住了，一直交不出去。处理完点「已处理」，写一句怎么处理的就行。'
       }
       if (decision.kind === 'confirm-part') {
+        const missing = decision.missingClaims || []
+        const warning = missing.length > 0
+          ? ' 有旧检查还缺声明（' + missing.join('、') +
+            '）：先补写声明并用 /manager approve-criteria 批准；补齐前不能按旧材料确认，批准之后要重新派分验收。'
+          : ''
         // 多块活同时等确认：一块一张卡，各自点头或写理由打回，不替用户挑一个。
         if ((decision.candidates || []).length > 1) {
-          return '这几块活都做完了，材料摊在下面：一块一块看，每块可以「确认完成」，或者写理由「打回」。'
+          return '这几块活都做完了，材料摊在下面：一块一块看，每块可以「确认完成」，或者写理由「打回」。' + warning
         }
-        return decision.summary || '这块活做完了，材料摊在上面，等你亲眼看一眼。'
+        return (decision.summary || '这块活做完了，材料摊在上面，等你亲眼看一眼。') + warning
+      }
+      if (decision.kind === 'confirm-acceptance') {
+        const missing = decision.missingClaims || []
+        return (
+          (decision.summary || '最后整体那一遍跑完了，等你点头。') +
+          (missing.length > 0
+            ? ' 这些标准还是缺声明的旧检查（' + missing.join('、') +
+              '）：先补写声明并用 /manager approve-criteria 逐条批准，再重新跑一遍收尾验收；补齐前不能按旧结果确认。'
+            : '')
+        )
       }
       return decision.summary || '最后整体那一遍跑完了，等你点头。'
     }
@@ -1445,6 +1479,7 @@ window.__ModuleLoader__.load({
           summary: item.summary || '',
           evidence: item.evidence || [],
           checks: item.checks || [],
+          missingClaims: item.missingClaims || [],
           yes: Object.assign({}, actions.yes, { partId: item.partId }),
           no: Object.assign({}, actions.no, { partId: item.partId }),
         }
@@ -1504,6 +1539,8 @@ window.__ModuleLoader__.load({
         // 整体核对随计划一起批准：命令与两项声明也摊在卡上，重批时同样可见。
         overallCheck: decision.overallCheck || null,
         verifyPending: decision.verifyPending === true,
+        // 旧检查缺声明：计划批准 / 待确认卡据此照实说「现在为什么还不能点头」。
+        missingClaims: decision.missingClaims || [],
         // 多块活同时等确认：一块一张卡，各自带着自己的 partId 提交。
         cards: decision.kind === 'confirm-part' && many ? confirmCards(decision) : null,
         yesLabel: copy.yesLabel,
@@ -1639,6 +1676,11 @@ window.__ModuleLoader__.load({
               h('h2', { className: 'pp-section', style: { marginTop: 0 } }, card.title),
               h('p', { className: 'pp-text' }, '摘要：' + (card.summary || '（没写摘要）')),
               evidenceLines(card.evidence),
+              (card.missingClaims || []).length > 0
+                ? h('p', { className: 'pp-problem' },
+                    '这块活覆盖的 ' + card.missingClaims.join('、') +
+                    ' 还是旧检查、缺检查声明：先补写声明并用 approve-criteria 批准，再重新派分验收；现在不能按旧材料确认。')
+                : null,
               checkViewNodes(card.checks),
               h(
                 'div',
@@ -1681,6 +1723,15 @@ window.__ModuleLoader__.load({
         h('p', { className: 'pp-text' }, spec.text),
         spec.alsoWaiting > 0
           ? h('p', { className: 'pp-quiet' }, '另有 ' + spec.alsoWaiting + ' 件在等你')
+          : null,
+        (spec.kind === 'confirm-part' || spec.kind === 'confirm-acceptance') &&
+        (spec.missingClaims || []).length > 0
+          ? h('p', { className: 'pp-problem' },
+              spec.kind === 'confirm-part'
+                ? '这次确认依据的检查里，' + spec.missingClaims.join('、') +
+                  ' 还是旧检查、缺检查声明：先补写声明并用 approve-criteria 批准，再重新派分验收；现在不能按旧材料确认。'
+                : '这次收尾确认依据的检查里，' + spec.missingClaims.join('、') +
+                  ' 还是旧检查、缺检查声明：先补写声明并用 approve-criteria 批准，再重新跑一遍收尾验收；现在不能按旧结果确认。')
           : null,
         spec.kind === 'approve-plan' && (spec.criteria.length > 0 || spec.overallCheck)
           ? h(

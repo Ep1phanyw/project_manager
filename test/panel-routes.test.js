@@ -17,7 +17,7 @@ import { doctorReportForWorkspace, registerPanelRoutes } from '../lib/host.js'
 import { createProjectState } from '../lib/project-state.js'
 import { createFsStore } from '../lib/store.js'
 import { checked, judged, overallCheck } from './fixtures.js'
-import { REVIEW, manualClock } from './world.js'
+import { REVIEW, asLegacyProject, manualClock } from './world.js'
 
 /** 绝对路径要按平台取：CI 跑在 Linux 上，`C:\work` 在那边不是绝对路径。 */
 const WORKSPACE = process.platform === 'win32' ? 'C:\\work' : '/work'
@@ -336,6 +336,135 @@ test('收尾旧结果作废后：面板不再给确认卡，同源 acceptProject
     assert.equal(confirmed.status, 200)
     assert.equal(confirmed.body.ok, true, confirmed.body.problem)
     assert.equal(state.status('demo').project.allDone, true)
+  } finally {
+    cleanup()
+  }
+})
+
+test('旧项目待确认部分：面板读模型与同源写入口在补齐前后都说清缺声明 / 待批准 / 需重验', async () => {
+  const { dir, cleanup } = temp()
+  try {
+    const clock = manualClock()
+    const store = createFsStore(join(dir, '.scratch'))
+    const state = createProjectState({
+      store,
+      now: clock.now,
+      runCommand: () => ({ code: 0, output: 'ok' }),
+      runChild: async () => ({
+        ok: true,
+        report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+      }),
+    })
+    state.startProject({ name: 'demo', goal: '把界面做出来', acceptance: judged(['界面好看']) })
+    state.submitPlan({
+      parts: [{ title: '做界面', files: ['src/ui.js'], evidence: 'test', covers: ['AC-1'] }],
+    })
+    assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+    await state.dispatchNext()
+    assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+
+    // 升级后的旧项目：验收标准没有声明，旧批准指纹仍对得上，格式仍是 2。
+    asLegacyProject(store, 'demo', { standard: true, overall: false })
+
+    const api = createPanelApi({ createState: () => state })
+    const detailUrl = `${PANEL_PREFIX}/project?workspace=${encodeURIComponent(dir)}&name=demo`
+    let detail = await call(api, detailUrl)
+    assert.equal(detail.body.ok, true, detail.body.problem)
+    assert.deepEqual(detail.body.project.missingClaims, ['AC-1'])
+    assert.equal(detail.body.criteria[0].pendingApproval, false)
+    assert.deepEqual(
+      detail.body.criteria[0].claims.map((claim) => [claim.text, claim.missing]),
+      [['未写明请你看什么（旧检查）', true]],
+    )
+    assert.equal(detail.body.decision.kind, 'confirm-part')
+    assert.deepEqual(detail.body.decision.missingClaims, ['AC-1'])
+    assert.deepEqual(detail.body.decision.checks[0].claims.map((claim) => claim.missing), [false])
+
+    // 补齐前不能点头：同源 confirmPart 被拒，点名缺声明与下一步，parts.md 一字不改。
+    const partsFile = join(dir, '.scratch', 'demo', 'parts.md')
+    const partsBefore = readFileSync(partsFile, 'utf8')
+    const refused = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'confirmPart',
+      part: 'P1',
+    })
+    assert.equal(refused.status, 200)
+    assert.equal(refused.body.ok, false)
+    assert.match(refused.body.problem, /旧检查/)
+    assert.match(refused.body.problem, /AC-1/)
+    assert.match(refused.body.problem, /approve-criteria/)
+    assert.equal(readFileSync(partsFile, 'utf8'), partsBefore, '拒绝不写盘')
+
+    // 主对话补写声明（不改验收标准正文）：面板标出这一条待批准；还没批准也不能点头。
+    clock.tick()
+    const acceptanceFile = join(dir, '.scratch', 'demo', 'acceptance.md')
+    writeFileSync(
+      acceptanceFile,
+      readFileSync(acceptanceFile, 'utf8').replace(
+        '- 检查：判断型\n',
+        '- 检查：判断型\n- 请你看什么：用户亲眼确认界面好看\n',
+      ),
+      'utf8',
+    )
+    detail = await call(api, detailUrl)
+    assert.deepEqual(detail.body.project.missingClaims, [])
+    assert.equal(detail.body.criteria[0].pendingApproval, true)
+    assert.equal(detail.body.decision.kind, 'confirm-part')
+    assert.deepEqual(detail.body.decision.missingClaims, [])
+    const pendingRefused = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'confirmPart',
+      part: 'P1',
+    })
+    assert.equal(pendingRefused.body.ok, false)
+    assert.match(pendingRefused.body.problem, /还没批准/)
+
+    // 同源 approveCriteria 收下声明：回执摊开新声明，面板回到「需重验」；旧待确认不能再确认。
+    clock.tick()
+    const approved = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'approveCriteria',
+      ids: ['AC-1'],
+    })
+    assert.equal(approved.status, 200)
+    assert.equal(approved.body.ok, true, approved.body.problem)
+    assert.match(approved.body.text, /请你看什么：用户亲眼确认界面好看/)
+    detail = await call(api, detailUrl)
+    assert.equal(detail.body.decision.kind, null)
+    assert.equal(detail.body.parts[0].status, 'needs-reverify')
+    assert.equal(detail.body.parts[0].stale, true)
+    assert.equal(detail.body.parts[0].statusLabel, '按旧检查验过，需重验')
+    assert.deepEqual(detail.body.project.stalePending, ['P1'])
+    const staleRefused = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'confirmPart',
+      part: 'P1',
+    })
+    assert.equal(staleRefused.body.ok, false)
+    assert.match(staleRefused.body.problem, /旧待确认结果已作废/)
+
+    // 重新派分、重新验收、再同源确认：拿到带新声明快照的结果才算数。
+    clock.tick()
+    assert.equal(state.nextPart().part.id, 'P1')
+    await state.dispatchNext()
+    clock.tick()
+    assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+    detail = await call(api, detailUrl)
+    assert.equal(detail.body.decision.kind, 'confirm-part')
+    assert.equal(detail.body.decision.checks[0].claims[0].text, '用户亲眼确认界面好看')
+    assert.deepEqual(detail.body.decision.missingClaims, [])
+    const confirmed = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'confirmPart',
+      part: 'P1',
+    })
+    assert.equal(confirmed.body.ok, true, confirmed.body.problem)
+    assert.equal(state.status('demo').project.verified.has('P1'), true)
   } finally {
     cleanup()
   }

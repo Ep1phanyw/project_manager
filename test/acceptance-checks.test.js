@@ -5,7 +5,14 @@ import { createProjectState } from '../lib/project-state.js'
 import { formatStatus } from '../lib/format.js'
 import { projectDetail } from '../lib/panel-data.js'
 import { memoryStore } from './memory-store.js'
-import { REVIEW, approved, manualClock, world } from './world.js'
+import {
+  REVIEW,
+  approved,
+  asLegacyProject,
+  manualClock,
+  stripSnapshotLines,
+  world,
+} from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -667,4 +674,180 @@ test('改声明并重批端到端：旧待确认部分与旧收尾作废，重�
   assert.equal(pendingPart[1].checks[1].snapshot.lookFor, '打开界面亲眼看布局与文案是否顺眼')
   assert.equal(state.acceptProject({ by: 'user' }).ok, true)
   assert.equal(state.status('demo').project.allDone, true)
+})
+
+test('旧项目完整补齐路径（含整体核对与旧证据）：补写 → 重批计划 → 单条批准 → 需重验 → 重验与收尾带新快照', async () => {
+  const clock = manualClock()
+  const store = memoryStore()
+  const OVERALL_OLD = {
+    kind: 'command',
+    command: 'node --test',
+    proves: '整体核对：node --test 退出码 0，说明全部用例都跑过',
+    notProves: '整体核对没有覆盖真实界面里的点击与文案',
+  }
+  const state = world({
+    store,
+    now: clock.now,
+    runChild: async () => REPORT,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runVerify: () => ({ ok: true, code: 0, output: 'ok' }),
+    preRun: false,
+  }).state
+  assert.equal(
+    state.startProject({
+      name: 'demo',
+      goal: '把登录做出来',
+      acceptance: [COMMAND],
+      verify: OVERALL_OLD,
+    }).ok,
+    true,
+  )
+  state.submitPlan({
+    parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'accepted')
+
+  // 把盘上文件改回 0.8.1 的旧项目：检查与整体核对都没写声明，旧记录也没有声明快照。
+  asLegacyProject(store, 'demo', { standard: true, overall: true })
+  store.write('demo', { parts: stripSnapshotLines(store.read('demo').parts) })
+  assert.doesNotMatch(store.read('demo').parts, /\[声明\]/)
+
+  let project = state.status('demo').project
+  assert.equal(project.legacy, false, '格式 2 不迁移也照读')
+  assert.equal(project.formatVersion, 2)
+  assert.deepEqual(project.missingClaims, ['AC-1'])
+  assert.equal(project.verifyMissingClaims, true)
+  assert.equal(project.verifyPending, false, '旧整体核对缺声明不撤销已批准计划')
+  assert.equal(project.partStatus.P1, 'accepted')
+  assert.equal(project.records.find((record) => record.status === 'accepted').checks[0].snapshot, null)
+  const oldText = formatStatus(project)
+  assert.match(oldText, /证明了什么：未声明证明范围（旧检查）/)
+  assert.match(oldText, /缺检查声明：AC-1/)
+  assert.match(oldText, /整体核对还缺声明/)
+  assert.match(oldText, /旧记录未保存检查声明/)
+  const detail = projectDetail(project)
+  assert.equal(detail.project.verifyMissingClaims, true)
+  assert.equal(detail.overallCheck.missing, true)
+  assert.equal(detail.criteria[0].claims[1].missing, true)
+
+  // 补齐前：验收 / 收尾 / 单条批准 / 重批计划都点名挡住，状态一字不改。
+  const before = JSON.stringify(store.read('demo'))
+  for (const [what, result] of [
+    ['verifyPart', state.verifyPart({ part: 'P1' })],
+    ['acceptRun', state.acceptRun({ summary: '逐条跑过', evidence: ['test：全绿'] })],
+    ['approveCriteria', state.approveCriteria({ by: 'user' })],
+    ['approvePlan', state.approvePlan({ by: 'user' })],
+    ['acceptProject', state.acceptProject({ by: 'user' })],
+  ]) {
+    assert.equal(result.ok, false, what)
+    assert.match(result.problem, /整体核对|缺声明/, what)
+  }
+  assert.equal(JSON.stringify(store.read('demo')), before, '被拒时一字不写')
+
+  // 主对话补写声明（不改验收标准正文，也不改格式版本）。
+  clock.tick()
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '- 允许空输出：是\n',
+        '- 允许空输出：是\n- 证明了什么：命令 node --test 退出码为 0\n- 没证明什么：没有覆盖命令 node --test 之外的其它行为\n',
+      ),
+    project: store
+      .read('demo')
+      .project.replace(
+        '命令：node --test\n',
+        `命令：node --test\n证明了什么：${OVERALL_OLD.proves}\n没证明什么：${OVERALL_OLD.notProves}\n`,
+      ),
+  })
+  project = state.status('demo').project
+  assert.deepEqual(project.missingClaims, [])
+  assert.equal(project.verifyMissingClaims, false)
+  assert.deepEqual(project.pendingCriteria, ['AC-1'])
+  assert.equal(project.verifyPending, true, '整体核对声明改过，要重新批准计划')
+  assert.equal(project.phase, 'awaiting-approval')
+  assert.equal(project.partStatus.P1, 'accepted', '重批前旧通过还没被作废')
+
+  // 整体核对待重批期间：派分 / 验收 / 收尾 / 单条批准都被挡住。
+  for (const result of [
+    state.nextPart(),
+    state.verifyPart({ part: 'P1' }),
+    state.acceptRun({ summary: '逐条跑过', evidence: ['test：全绿'] }),
+    state.approveCriteria({ by: 'user' }),
+  ]) {
+    assert.equal(result.ok, false)
+    assert.match(result.problem, /整体核对/)
+    assert.match(result.problem, /重新批准计划/)
+  }
+
+  // 重新批准计划只重钉整体核对；AC 检查仍待逐条批准，已有批准与旧结果不被重置。
+  clock.tick()
+  const reapproved = state.approvePlan({ by: 'user' })
+  assert.equal(reapproved.ok, true, reapproved.problem)
+  assert.equal(reapproved.verifyReapproved, true)
+  project = state.status('demo').project
+  assert.equal(project.verifyPending, false)
+  assert.deepEqual(project.pendingCriteria, ['AC-1'])
+  assert.equal(project.partStatus.P1, 'accepted')
+
+  // 用户逐条批准 AC 检查：覆盖它的旧通过部分变成「需重验」。
+  clock.tick()
+  const approvedChecks = state.approveCriteria({ by: 'user' })
+  assert.equal(approvedChecks.ok, true, approvedChecks.problem)
+  assert.deepEqual(approvedChecks.ids, ['AC-1'])
+  assert.equal(approvedChecks.approved[0].check.proves, '命令 node --test 退出码为 0')
+  project = state.status('demo').project
+  assert.deepEqual(project.pendingCriteria, [])
+  assert.equal(project.partStatus.P1, 'needs-reverify')
+  assert.equal(project.verified.has('P1'), false)
+  assert.equal(project.phase, 'executing')
+  assert.match(formatStatus(project), /按旧检查验过，需重验/)
+  assert.equal(projectDetail(project).parts[0].statusLabel, '按旧检查验过，需重验')
+
+  // 重新派分、重新验收：新结果带新声明快照，旧记录仍是旧的「无快照」。
+  clock.tick()
+  assert.equal(state.nextPart().part.id, 'P1')
+  assert.equal((await state.dispatchNext()).ok, true)
+  clock.tick()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'accepted')
+  project = state.status('demo').project
+  const accepted = project.records.filter((record) => record.status === 'accepted')
+  assert.equal(accepted.length, 2)
+  assert.equal(accepted[0].checks[0].snapshot, null, '旧记录没有快照，不回填')
+  assert.deepEqual(accepted[1].checks[0].snapshot, {
+    kind: 'machine',
+    proves: '命令 node --test 退出码为 0',
+    notProves: '没有覆盖命令 node --test 之外的其它行为',
+  })
+  assert.equal(project.verified.has('P1'), true)
+
+  // 收尾验收重跑 AC 检查与整体核对：快照都换成新声明，整体核对仍单独一条。
+  clock.tick()
+  const run = state.acceptRun({ summary: '逐条跑过', evidence: ['test：node --test 全绿'] })
+  assert.equal(run.ok, true, run.problem)
+  project = state.status('demo').project
+  const record = project.acceptanceRun.at(-1)
+  assert.deepEqual(record.checks[0].snapshot, {
+    kind: 'machine',
+    proves: '命令 node --test 退出码为 0',
+    notProves: '没有覆盖命令 node --test 之外的其它行为',
+  })
+  assert.deepEqual(record.overall, {
+    command: 'node --test',
+    ok: true,
+    code: 0,
+    snapshot: { kind: 'machine', proves: OVERALL_OLD.proves, notProves: OVERALL_OLD.notProves },
+  })
+  assert.equal(project.decision.kind, 'confirm-acceptance')
+  assert.equal(project.decision.overall.claims[0].text, OVERALL_OLD.proves)
+  assert.equal(project.decision.missingClaims.length, 0)
+  assert.match(formatStatus(project), /整体核对（项目级命令检查，不占 AC 编号）/)
+
+  // 用户点头：项目完成；旧的 accepted 记录仍只有旧的无快照，没有被新声明回填。
+  assert.equal(state.acceptProject({ by: 'user' }).ok, true)
+  project = state.status('demo').project
+  assert.equal(project.allDone, true)
+  assert.equal(project.records.find((entry) => entry.status === 'accepted').checks[0].snapshot, null)
 })
