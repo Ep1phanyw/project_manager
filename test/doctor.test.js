@@ -327,9 +327,9 @@ test('rc.4 的优先级：插件 runtime 原名胜出时，不再误报被本机
     assert.equal(diagnosis.unavailable, '')
     assert.deepEqual(calls.list.at(-1), { cwd: dir }, '工作区要交给注册表，项目级同名技能才看得见')
     assert.deepEqual(
-      calls.get.map(([name]) => name),
-      FLOW_NAMES,
-      'runtime 胜出时要回读正文确认是插件注册的那份',
+      calls.get,
+      FLOW_NAMES.map((name) => [name, { cwd: dir }]),
+      'runtime 胜出时要在同一个工作区上下文里回读正文确认是插件注册的那份',
     )
 
     const text = reportWithSkills({
@@ -473,6 +473,127 @@ test('同名优先级判断不了时不下结论：缺 provider/source、缺正�
     unavailable: diagnosis.unavailable,
   })
   assert.match(text, /同名技能优先级判断不了：skills\.list 不可用 —— 不作「被盖住」的判断/)
+})
+
+test('胜出的是另一个来源的 runtime 条目时报告被盖住；来源相同但正文对不上时不下结论', async () => {
+  const { winners, contents } = ownWinners()
+  winners.wayfinder = {
+    ...winners.wayfinder,
+    source: 'custom',
+    provider: 'runtime',
+  }
+  contents.wayfinder = '另一个插件注册的 wayfinder 正文'
+  const { skills } = fakeRegistry({ winners, contents })
+
+  const diagnosis = await diagnoseSkillShadowing({
+    get: (key) => (key === 'skills' ? skills : undefined),
+  })
+  assert.deepEqual(diagnosis.byPlugin, ['to-spec', 'to-tickets'])
+  assert.deepEqual(diagnosis.shadowed, [
+    { name: 'wayfinder', source: 'custom', provider: 'runtime' },
+  ])
+  assert.deepEqual(diagnosis.unknown, [])
+
+  const text = reportWithSkills({
+    flow: FLOW_FACTS,
+    standalone: NO_STANDALONE,
+    byPlugin: diagnosis.byPlugin,
+    shadowed: diagnosis.shadowed,
+    unknown: diagnosis.unknown,
+    unavailable: diagnosis.unavailable,
+  })
+  assert.ok(
+    text.includes('同名技能原名被别的条目盖住：wayfinder（来源：custom，provider=runtime）'),
+    text,
+  )
+  assert.doesNotMatch(text, /被本机同名技能盖住/)
+
+  // 来源与插件一致但正文对不上：分不清是别的条目还是插件启动时注册的旧正文，不猜。
+  const stale = ownWinners()
+  stale.contents.wayfinder = '插件启动后本地改过的 wayfinder 正文'
+  const sameSource = fakeRegistry({ winners: stale.winners, contents: stale.contents })
+  const ambiguous = await diagnoseSkillShadowing({
+    get: (key) => (key === 'skills' ? sameSource.skills : undefined),
+  })
+  assert.deepEqual(ambiguous.byPlugin, ['to-spec', 'to-tickets'])
+  assert.deepEqual(ambiguous.shadowed, [])
+  assert.equal(ambiguous.unknown.length, 1)
+  assert.equal(ambiguous.unknown[0].name, 'wayfinder')
+  assert.match(ambiguous.unknown[0].reason, /正文与当前插件注册的不一致/)
+
+  const ambiguousText = reportWithSkills({
+    flow: FLOW_FACTS,
+    standalone: NO_STANDALONE,
+    byPlugin: ambiguous.byPlugin,
+    shadowed: ambiguous.shadowed,
+    unknown: ambiguous.unknown,
+    unavailable: ambiguous.unavailable,
+  })
+  assert.match(ambiguousText, /同名技能优先级判断不了：wayfinder（runtime 条目的正文与当前插件注册的不一致/)
+  assert.doesNotMatch(ambiguousText, /同名技能原名被别的条目盖住/)
+  assert.doesNotMatch(ambiguousText, /被本机同名技能盖住/)
+})
+
+test('同名诊断：缺 source、list 抛错或返回非数组、读正文抛错都归为判断不了', async () => {
+  const { winners, contents } = ownWinners()
+
+  // 有同名条目、有 provider，但缺 source：归属不明。
+  const noSource = fakeRegistry({
+    winners: {
+      wayfinder: {
+        description: '来源不明的 wayfinder',
+        provider: 'filesystem',
+        source: undefined,
+      },
+    },
+    contents,
+  })
+  let diagnosis = await diagnoseSkillShadowing({
+    get: (key) => (key === 'skills' ? noSource.skills : undefined),
+  })
+  assert.deepEqual(diagnosis.shadowed, [])
+  assert.deepEqual(diagnosis.byPlugin, [])
+  assert.equal(diagnosis.unknown.length, 1)
+  assert.equal(diagnosis.unknown[0].name, 'wayfinder')
+  assert.match(diagnosis.unknown[0].reason, /provider \/ source/)
+
+  // skills.list 抛错：读不到注册表，不猜。
+  const listThrows = {
+    list: async () => {
+      throw new Error('注册表暂时读不到')
+    },
+  }
+  diagnosis = await diagnoseSkillShadowing({
+    get: (key) => (key === 'skills' ? listThrows : undefined),
+  })
+  assert.equal(diagnosis.unavailable, 'skills.list 调用失败：注册表暂时读不到')
+  assert.deepEqual(diagnosis.shadowed, [])
+  assert.deepEqual(diagnosis.byPlugin, [])
+  assert.deepEqual(diagnosis.unknown, [])
+
+  // skills.list 返回的不是条目数组：同样判断不了。
+  const listNotArray = { list: async () => ({ skills: [] }) }
+  diagnosis = await diagnoseSkillShadowing({
+    get: (key) => (key === 'skills' ? listNotArray : undefined),
+  })
+  assert.equal(diagnosis.unavailable, 'skills.list 没有返回条目列表')
+  assert.deepEqual(diagnosis.shadowed, [])
+  assert.deepEqual(diagnosis.byPlugin, [])
+
+  // 胜出的是 runtime 条目，但 skills.get 抛错：确认不了是不是插件那份。
+  const getThrows = {
+    list: async () => Object.entries(winners).map(([name, entry]) => ({ name, ...entry })),
+    get: async () => {
+      throw new Error('正文读取失败')
+    },
+  }
+  diagnosis = await diagnoseSkillShadowing({
+    get: (key) => (key === 'skills' ? getThrows : undefined),
+  })
+  assert.deepEqual(diagnosis.shadowed, [])
+  assert.deepEqual(diagnosis.byPlugin, [])
+  assert.equal(diagnosis.unknown.length, FLOW_NAMES.length)
+  assert.match(diagnosis.unknown[0].reason, /拿不到胜出条目的正文/)
 })
 
 test('修诊断不改注册：流程技能六个条目仍是原名 + 别名，都只给用户', () => {
