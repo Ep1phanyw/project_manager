@@ -88,6 +88,13 @@ export function world({
 } = {}) {
   const commandRunner =
     runCommand ?? ((command) => ({ code: failing.includes(command) ? 1 : 0, output: command }))
+  // 整体核对走同一条假命令通道，但收尾验收看的是 `ok`：这里按退出码补上。
+  const verifyRunner =
+    runVerify ??
+    ((command) => {
+      const result = commandRunner(command)
+      return { ...result, ok: result.code === 0 }
+    })
 
   const state = createProjectState({
     store,
@@ -96,7 +103,7 @@ export function world({
     strayCheck,
     runCommand: commandRunner,
     // 项目级整体核对与逐条检查走同一条受控通道：默认就是上面那个假命令。
-    runVerify: runVerify ?? commandRunner,
+    runVerify: verifyRunner,
     runChild: runChild ?? (async () => ({ ok: true, report })),
     // 其余注入原样转发：想测写日志、读文件、快照的用例照旧能注入。
     ...rest,

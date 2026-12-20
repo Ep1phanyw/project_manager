@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -16,7 +16,7 @@ import {
 import { doctorReportForWorkspace, registerPanelRoutes } from '../lib/host.js'
 import { createProjectState } from '../lib/project-state.js'
 import { createFsStore } from '../lib/store.js'
-import { judged } from './fixtures.js'
+import { checked, judged, overallCheck } from './fixtures.js'
 
 /** 绝对路径要按平台取：CI 跑在 Linux 上，`C:\work` 在那边不是绝对路径。 */
 const WORKSPACE = process.platform === 'win32' ? 'C:\\work' : '/work'
@@ -963,4 +963,99 @@ test('没有 inject 的旧上下文：有 webServer 就立刻注册，没有就�
 
 test('webServer 在但 register 不像函数时也不炸', () => {
   assert.equal(registerPanelRoutesOn({ effect: () => {}, get: () => ({}) }, ROUTES), 'skipped')
+})
+
+test('整体核对改过：面板读到待批准计划与新声明；同源 approvePlan 重批且不重置 AC 批准', async () => {
+  const { dir, cleanup } = temp()
+  try {
+    const store = createFsStore(join(dir, '.scratch'))
+    const state = createProjectState({
+      store,
+      now: () => Date.parse('2026-11-23T00:00:00.000Z'),
+      runCommand: () => ({ code: 0, output: 'ok' }),
+      runVerify: () => ({ ok: true, code: 0, output: 'ok' }),
+    })
+    assert.equal(
+      state.startProject({
+        name: 'demo',
+        goal: '做点事',
+        acceptance: checked(['能看见']),
+        verify: overallCheck('node test/run.js'),
+      }).ok,
+      true,
+    )
+    assert.equal(
+      state.submitPlan({
+        parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }],
+      }).ok,
+      true,
+    )
+    assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+    const before = state.status('demo').project
+
+    // 只改整体核对的「证明了什么」：指纹对不上，当前计划批准失效。
+    const projectFile = join(dir, '.scratch', 'demo', 'project.md')
+    writeFileSync(
+      projectFile,
+      readFileSync(projectFile, 'utf8').replace(
+        '证明了什么：命令 node test/run.js 跑过且退出码为 0',
+        '证明了什么：命令 node test/run.js 跑过，退出码 0 且输出里有 pass',
+      ),
+      'utf8',
+    )
+
+    // GET 详情：回到待批准计划，重批界面能看到新的整体核对与声明。
+    const api = createPanelApi()
+    const detailUrl = `${PANEL_PREFIX}/project?workspace=${encodeURIComponent(dir)}&name=demo`
+    const { status, body } = await call(api, detailUrl)
+    assert.equal(status, 200)
+    assert.equal(body.ok, true)
+    assert.equal(body.project.phase, 'awaiting-approval')
+    assert.equal(body.project.phaseLabel, '待批准')
+    assert.equal(body.project.approved, false)
+    assert.equal(body.project.verifyPending, true)
+    assert.equal(body.decision.kind, 'approve-plan')
+    assert.equal(body.decision.verifyPending, true)
+    assert.equal(body.overallCheck.command, 'node test/run.js')
+    assert.equal(body.overallCheck.claims[0].text, '命令 node test/run.js 跑过，退出码 0 且输出里有 pass')
+    assert.equal(body.decision.overallCheck.claims[0].text, body.overallCheck.claims[0].text)
+    assert.equal(body.decision.overallCheck.claims[1].text, '没有覆盖这条整体核对之外的其它行为')
+
+    // 同源 POST：失效期间单条批准被拒（整体核对只走计划批准契约）。
+    const routes = hostPanel()
+    const refused = await gateOverHttp(routes, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'approveCriteria',
+      ids: ['AC-1'],
+    })
+    assert.equal(refused.status, 200)
+    assert.equal(refused.body.ok, false)
+    assert.match(refused.body.problem, /整体核对/)
+    assert.match(refused.body.problem, /重新批准/)
+
+    // 同一个面板批准动作：不重交计划，直接重批整体核对。
+    const approvedAgain = await gateOverHttp(routes, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'approvePlan',
+    })
+    assert.equal(approvedAgain.status, 200)
+    assert.equal(approvedAgain.body.ok, true, approvedAgain.body.problem)
+
+    const after = state.status('demo').project
+    assert.equal(after.phase, 'executing')
+    assert.equal(after.approved, true)
+    assert.equal(after.verifyPending, false)
+    assert.deepEqual(after.checkApprovals, before.checkApprovals, 'AC 检查的批准与时间保持不动')
+    assert.equal(after.acceptanceHash, before.acceptanceHash)
+    assert.equal(after.approvals.filter((record) => record.kind === 'approved').length, 2)
+
+    const reread = await call(api, detailUrl)
+    assert.equal(reread.body.project.phase, 'executing')
+    assert.equal(reread.body.project.verifyPending, false)
+    assert.equal(reread.body.decision.kind, null)
+  } finally {
+    cleanup()
+  }
 })

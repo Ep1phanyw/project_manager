@@ -1192,3 +1192,99 @@ test('单独批准检查：每条待批准项的声明先摊开，再让人点�
   assert.match(text, /证明了什么：node test 退出码为 0/)
   assert.match(text, /没证明什么：没验证界面交互/)
 })
+
+// ── 整体核对：标准区、计划批准卡与重批说明 ──────────────────
+
+const OVERALL_VIEW = {
+  command: 'node test/run.js',
+  check: '命令 node test/run.js',
+  missing: false,
+  claims: [
+    { key: 'proves', label: '证明了什么', text: 'node test/run.js 退出码 0 且输出 pass 12', missing: false },
+    { key: 'notProves', label: '没证明什么', text: '没验证真实界面交互', missing: false },
+  ],
+}
+
+test('怎样算做完：整体核对画出命令与声明，旧检查与刚改过都标出来', () => {
+  const fresh = textOf(pure.renderCriteria([], [], OVERALL_VIEW, false))
+  assert.match(fresh, /整体核对/)
+  assert.match(fresh, /项目级命令检查，不占 AC 编号/)
+  assert.match(fresh, /怎么核对：命令 node test\/run\.js/)
+  assert.match(fresh, /证明了什么：node test\/run\.js 退出码 0 且输出 pass 12/)
+  assert.match(fresh, /没证明什么：没验证真实界面交互/)
+  assert.doesNotMatch(fresh, /缺声明|刚改过/)
+
+  // 整体核对刚改过：标准区指出计划批准失效、怎么重批，并说清已有的批准不被重置。
+  const pending = textOf(pure.renderCriteria([], [], OVERALL_VIEW, true))
+  assert.match(pending, /整体核对刚改过，当前计划批准已失效/)
+  assert.match(pending, /重新点头|重新批准/)
+  assert.match(pending, /已有逐条检查的批准与「需重验」不会被重置/)
+
+  // 旧项目只有命令：不能冒充写全了声明。
+  const oldView = {
+    command: 'node test/run.js',
+    check: '命令 node test/run.js',
+    missing: true,
+    claims: [
+      { key: 'proves', label: '证明了什么', text: '未声明证明范围（旧检查）', missing: true },
+      { key: 'notProves', label: '没证明什么', text: '未声明证明范围（旧检查）', missing: true },
+    ],
+  }
+  const old = textOf(pure.renderCriteria([], [], oldView, false))
+  assert.match(old, /证明了什么：未声明证明范围（旧检查）/)
+  assert.match(old, /没证明什么：未声明证明范围（旧检查）/)
+  assert.match(old, /整体核对还缺声明/)
+  assert.match(old, /再重新批准计划/)
+})
+
+test('计划批准卡摊开整体核对；重批时说明只重钉整体核对、不重置已有批准', () => {
+  const detail = {
+    decision: {
+      kind: 'approve-plan',
+      partsCount: 1,
+      criteriaCount: 1,
+      criteria: [
+        {
+          id: 'AC-1',
+          text: '能登录',
+          check: '命令 node test',
+          claims: [
+            { key: 'proves', label: '证明了什么', text: 'node test 退出码为 0', missing: false },
+            { key: 'notProves', label: '没证明什么', text: '没验证界面', missing: false },
+          ],
+        },
+      ],
+      overallCheck: OVERALL_VIEW,
+      verifyPending: true,
+      actions: {
+        yes: { action: 'approvePlan' },
+        no: { action: 'rejectPlan', requiresReason: true },
+      },
+    },
+  }
+
+  const spec = pure.gateSpec(detail)
+  assert.equal(spec.overallCheck.command, 'node test/run.js')
+  assert.equal(spec.verifyPending, true)
+  assert.match(spec.text, /整体核对也随计划一起批准/)
+  assert.match(spec.text, /这次要重新批准计划/)
+  assert.match(spec.text, /已有逐条检查的批准与「需重验」状态不会被重置/)
+
+  const gate = {
+    mode: 'idle',
+    reason: '',
+    busy: false,
+    result: null,
+    setMode: noop,
+    setReason: noop,
+    submit: noop,
+  }
+  const text = textOf(pure.renderGate(detail, gate))
+  assert.match(text, /整体核对（项目级命令检查，不占 AC 编号）/)
+  assert.match(text, /怎么核对：命令 node test\/run\.js/)
+  assert.match(text, /证明了什么：node test\/run\.js 退出码 0 且输出 pass 12/)
+  assert.match(text, /没证明什么：没验证真实界面交互/)
+  assert.match(text, /AC-1/)
+  assert.match(text, /同意计划 = 同意每条检查及其声明/)
+  assert.match(text, /同意，开始执行/)
+})

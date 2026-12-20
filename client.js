@@ -1090,8 +1090,10 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function renderCriteria(criteria, retiredCriteria) {
-      if (criteria.length === 0) return h('p', { className: 'pp-quiet' }, '还没有说好「怎样算做完」。')
+    function renderCriteria(criteria, retiredCriteria, overallCheck, overallPending) {
+      if (criteria.length === 0 && !overallCheck) {
+        return h('p', { className: 'pp-quiet' }, '还没有说好「怎样算做完」。')
+      }
       return h(
         'div',
         null,
@@ -1126,6 +1128,38 @@ window.__ModuleLoader__.load({
               : null,
           )
           }),
+          overallCheck
+            ? h(
+                'div',
+                { key: 'overall-check', className: 'pp-card' },
+                h(
+                  'div',
+                  { className: 'pp-line' },
+                  h('span', { className: 'pp-name' }, '整体核对'),
+                  h('span', { className: 'pp-meta' }, '项目级命令检查，不占 AC 编号'),
+                ),
+                h(
+                  'div',
+                  { className: 'pp-meta', style: { marginTop: 4 } },
+                  '怎么核对：' + overallCheck.check,
+                ),
+                claimNodes(overallCheck.claims, { marginTop: 2 }),
+                overallCheck.missing
+                  ? h(
+                      'div',
+                      { className: 'pp-problem' },
+                      '整体核对还缺声明：先在 project.md 的「## 核对」里补写，再重新批准计划；补全之前不能验收、不能收尾。',
+                    )
+                  : null,
+                overallPending
+                  ? h(
+                      'div',
+                      { className: 'pp-problem' },
+                      '整体核对刚改过，当前计划批准已失效：用上面的计划批准卡重新点头（或敲 /manager approve）就行；已有逐条检查的批准与「需重验」不会被重置。',
+                    )
+                  : null,
+              )
+            : null,
         ),
         retiredCriteria.length > 0
           ? h('p', { className: 'pp-quiet', style: { marginTop: 8 } },
@@ -1271,9 +1305,18 @@ window.__ModuleLoader__.load({
 
     function gateText(decision) {
       if (decision.kind === 'approve-plan') {
-        return (
+        let text =
           '这份计划把活分成 ' + decision.partsCount + ' 块，一共要满足 ' + decision.criteriaCount +
-          ' 条「怎样算做完」。每条检查及其声明列在下面，同意计划 = 同意每条检查及其声明。点头之后就开始把活交给子对话去做；打回要写理由。'
+          ' 条「怎样算做完」。'
+        if (decision.overallCheck) {
+          text += ' 项目级整体核对也随计划一起批准（不占 AC 编号），它的命令与声明列在下面。'
+        }
+        if (decision.verifyPending === true) {
+          text += ' 整体核对刚改过，所以这次要重新批准计划；已有逐条检查的批准与「需重验」状态不会被重置。'
+        }
+        return (
+          text +
+          '每条检查及其声明列在下面，同意计划 = 同意每条检查及其声明。点头之后就开始把活交给子对话去做；打回要写理由。'
         )
       }
       if (decision.kind === 'unblock') {
@@ -1358,6 +1401,9 @@ window.__ModuleLoader__.load({
         candidates: candidates,
         // 计划批准卡要摊开的材料：每条检查连同声明原文（宿主已在裁决里算好）。
         criteria: decision.criteria || [],
+        // 整体核对随计划一起批准：命令与两项声明也摊在卡上，重批时同样可见。
+        overallCheck: decision.overallCheck || null,
+        verifyPending: decision.verifyPending === true,
         // 多块活同时等确认：一块一张卡，各自带着自己的 partId 提交。
         cards: decision.kind === 'confirm-part' && many ? confirmCards(decision) : null,
         yesLabel: copy.yesLabel,
@@ -1535,10 +1581,22 @@ window.__ModuleLoader__.load({
         spec.alsoWaiting > 0
           ? h('p', { className: 'pp-quiet' }, '另有 ' + spec.alsoWaiting + ' 件在等你')
           : null,
-        spec.kind === 'approve-plan' && spec.criteria.length > 0
+        spec.kind === 'approve-plan' && (spec.criteria.length > 0 || spec.overallCheck)
           ? h(
               'div',
               { className: 'pp-plan-material' },
+              spec.overallCheck
+                ? h(
+                    'div',
+                    { key: 'overall-check', className: 'pp-material-card' },
+                    h(
+                      'div',
+                      { className: 'pp-meta' },
+                      '整体核对（项目级命令检查，不占 AC 编号）　｜　怎么核对：' + spec.overallCheck.check,
+                    ),
+                    claimNodes(spec.overallCheck.claims, { marginLeft: 12 }),
+                  )
+                : null,
               spec.criteria.map(function (item) {
                 return h(
                   'div',
@@ -1625,7 +1683,12 @@ window.__ModuleLoader__.load({
           detail.project.goal ? h('p', { className: 'pp-text' }, detail.project.goal) : null,
         ),
         renderGate(detail, gate),
-        renderCriteria(detail.criteria, detail.retiredCriteria),
+        renderCriteria(
+          detail.criteria,
+          detail.retiredCriteria,
+          detail.overallCheck,
+          detail.project && detail.project.verifyPending === true,
+        ),
         renderParts(detail.parts),
         renderApprovals(detail.approvals),
         renderAcceptance(detail.acceptanceStage),

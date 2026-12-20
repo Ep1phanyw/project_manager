@@ -151,6 +151,73 @@ test('manager_plan 提交后把每条检查与声明摊给主对话，等用户�
   assert.match(result.text, /等用户 \/manager approve/)
 })
 
+test('manager_start 的 verify 是带两项声明的命令检查对象：不收纯命令字符串', () => {
+  const start = registered().find((item) => item.name === 'manager_start')
+  const verify = start.parameters.properties.verify
+
+  assert.equal(verify.type, 'object')
+  assert.equal(verify.additionalProperties, false)
+  assert.deepEqual(verify.required, ['command', 'proves', 'notProves'])
+  assert.deepEqual(verify.properties.kind.enum, ['command'])
+  assert.equal(verify.properties.command.type, 'string')
+  for (const [key, label] of [
+    ['proves', '证明了什么'],
+    ['notProves', '没证明什么'],
+  ]) {
+    assert.equal(verify.properties[key].type, 'string', `整体核对 schema 要有 ${key}`)
+    assert.match(verify.properties[key].description, new RegExp(label), `${key} 要说清中文名`)
+  }
+  assert.match(verify.description, /整体核对/)
+  assert.match(verify.description, /不占 AC 编号/)
+  assert.match(verify.description, /重新批准计划/)
+  assert.match(verify.description, /不收纯命令字符串/)
+  assert.match(start.description, /整体核对/)
+  assert.match(start.description, /proves \+ notProves|proves.*notProves/)
+})
+
+test('manager_plan 提交后也把整体核对的命令与声明摊给主对话', async () => {
+  const state = {
+    submitPlan: () => ({ ok: true, count: 1 }),
+    status: () => ({
+      ok: true,
+      project: {
+        acceptance: [
+          {
+            id: 'AC-1',
+            text: '能登录',
+            check: {
+              kind: 'command',
+              command: 'check',
+              expectExit: 0,
+              allowEmptyOutput: true,
+              proves: '命令 check 退出码为 0',
+              notProves: '没验证浏览器里的界面',
+            },
+          },
+        ],
+        verify: {
+          kind: 'command',
+          command: 'node test/run.js',
+          proves: 'node test/run.js 退出码 0 且输出 pass 12',
+          notProves: '没验证真实 DSH 里的界面交互',
+        },
+      },
+    }),
+  }
+  const plan = registered({ stateFor: () => state }).find((item) => item.name === 'manager_plan')
+
+  const result = await plan.execute(
+    { parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
+    { agent: { id: 'armed-session' } },
+  )
+
+  assert.match(result.text, /整体核对/)
+  assert.match(result.text, /检查：命令 node test\/run\.js/)
+  assert.match(result.text, /证明了什么：node test\/run\.js 退出码 0 且输出 pass 12/)
+  assert.match(result.text, /没证明什么：没验证真实 DSH 里的界面交互/)
+  assert.match(result.text, /同意计划 = 同意每条检查及其声明/)
+})
+
 test('配置里的证据类型会进 schema，而不是写死四种', () => {
   const plan = registered({ evidenceTypes: ['test', 'review', 'screenshot'] }).find(
     (item) => item.name === 'manager_plan',

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { projectDetail } from '../lib/panel-data.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { checked, judged } from './fixtures.js'
+import { checked, judged, overallCheck } from './fixtures.js'
 import { REVIEW, writeRecords } from './world.js'
 
 function approvedProject(report = null) {
@@ -322,4 +322,111 @@ test('旧检查缺声明：面板标「旧检查」，不冒充已有声明', ()
       [['未写明请你看什么（旧检查）', true]],
     ],
   )
+})
+
+// ── 整体核对：面板标准区、计划批准卡、旧检查与重批 ────────────
+
+test('面板标准区与计划批准卡带整体核对命令与两项声明', () => {
+  const store = memoryStore()
+  const state = createProjectState({ store, runCommand: () => ({ code: 0, output: 'ok' }) })
+  state.startProject({
+    name: 'demo',
+    goal: '把登录流程做出来',
+    acceptance: checked(['能登录']),
+    verify: overallCheck('node test/run.js'),
+  })
+  state.submitPlan({
+    parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+
+  const detail = projectDetail(state.status('demo').project)
+
+  assert.equal(detail.project.verifyPending, false)
+  assert.equal(detail.project.verifyMissingClaims, false)
+  assert.equal(detail.overallCheck.command, 'node test/run.js')
+  assert.equal(detail.overallCheck.check, '命令 node test/run.js')
+  assert.equal(detail.overallCheck.missing, false)
+  assert.deepEqual(
+    detail.overallCheck.claims.map((claim) => [claim.label, claim.text]),
+    [
+      ['证明了什么', '命令 node test/run.js 跑过且退出码为 0'],
+      ['没证明什么', '没有覆盖这条整体核对之外的其它行为'],
+    ],
+  )
+
+  assert.equal(detail.decision.kind, 'approve-plan')
+  assert.equal(detail.decision.verifyPending, false)
+  assert.deepEqual(detail.decision.overallCheck, detail.overallCheck)
+})
+
+test('整体核对改过：面板回到待批准计划并摊开新声明（AC 标准仍原样）', () => {
+  const store = memoryStore()
+  const state = createProjectState({
+    store,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runVerify: () => ({ ok: true, code: 0, output: 'ok' }),
+  })
+  state.startProject({
+    name: 'demo',
+    goal: '把登录流程做出来',
+    acceptance: checked(['能登录']),
+    verify: overallCheck('node test/run.js'),
+  })
+  state.submitPlan({
+    parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+  const before = state.status('demo').project
+  const beforeDetail = projectDetail(before)
+
+  store.write('demo', {
+    project: store
+      .read('demo')
+      .project.replace(
+        '证明了什么：命令 node test/run.js 跑过且退出码为 0',
+        '证明了什么：命令 node test/run.js 跑过，退出码 0 且输出里有 pass',
+      ),
+  })
+
+  const detail = projectDetail(state.status('demo').project)
+
+  assert.equal(detail.project.phase, 'awaiting-approval')
+  assert.equal(detail.project.phaseLabel, '待批准')
+  assert.equal(detail.project.approved, false)
+  assert.equal(detail.project.verifyPending, true)
+  assert.equal(detail.decision.kind, 'approve-plan')
+  assert.equal(detail.decision.verifyPending, true)
+  assert.equal(detail.decision.overallCheck.claims[0].text, '命令 node test/run.js 跑过，退出码 0 且输出里有 pass')
+  assert.equal(detail.overallCheck.claims[0].text, '命令 node test/run.js 跑过，退出码 0 且输出里有 pass')
+  assert.deepEqual(detail.criteria, beforeDetail.criteria, 'AC 标准与声明原样，不受整体核对变化影响')
+  assert.deepEqual(detail.decision.criteria.map((item) => item.id), ['AC-1'])
+})
+
+test('旧整体核对只有命令：面板标「旧检查」并提示先补声明、再重新批准计划', () => {
+  const store = memoryStore()
+  store.write('demo', {
+    project:
+      '# demo\n\n阶段：executing\n\n格式：2\n\n## 目标\n\n做点事\n\n## 核对\n\n命令：node test/run.js\n\n## 审批\n\n- 2026-11-23T05:00:00.000Z 批准\n',
+    acceptance:
+      '# 验收标准\n\n## [AC-1] 能看见\n\n- 检查：命令 check\n- 期望退出码：0\n- 允许空输出：是\n- 证明了什么：命令 check 退出码为 0\n- 没证明什么：没有覆盖别的行为\n',
+    plan: '# 计划\n\n## [P1] 甲\n\n- 依赖：无\n- 证据：test\n- 覆盖：AC-1\n- 文件：a.js\n',
+    parts: '# 部分记录\n',
+  })
+  const state = createProjectState({ store, runCommand: () => ({ code: 0, output: 'ok' }) })
+
+  const detail = projectDetail(state.status('demo').project)
+
+  assert.equal(detail.project.verifyMissingClaims, true)
+  assert.equal(detail.project.verifyPending, false)
+  assert.equal(detail.overallCheck.missing, true)
+  assert.equal(detail.overallCheck.command, 'node test/run.js')
+  assert.deepEqual(
+    detail.overallCheck.claims.map((claim) => [claim.label, claim.text, claim.missing]),
+    [
+      ['证明了什么', '未声明证明范围（旧检查）', true],
+      ['没证明什么', '未声明证明范围（旧检查）', true],
+    ],
+  )
+  // 旧项目还在已批准状态：没有新的待批准计划卡，只在标准区与状态里点名缺声明。
+  assert.equal(detail.decision.kind, null)
 })

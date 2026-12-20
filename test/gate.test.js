@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { REVIEW, world, writeRecords } from './world.js'
-import { checked } from './fixtures.js'
+import { checked, OVERALL } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 const CONTRACT_FILE = 'test/login.test.js'
@@ -446,3 +446,61 @@ test('收尾验收闸门：不查部分记录、不查批准，验收标准先�
   ])
 })
 
+test('整体核对闸门：改过要求重新批准计划；旧检查缺声明只挡验收 / 收尾 / 重批，不挡派分', async () => {
+  const stale =
+    '整体核对在这次批准之后被改过，当前计划批准已失效：先用 /manager approve 重新批准计划'
+  const missing =
+    '整体核对还缺声明「证明了什么」「没证明什么」：先在 project.md 的「## 核对」里补写，再用 /manager approve 重新批准计划'
+
+  // 一、已批准后改了整体核对的声明：派分 / 验收 / 收尾 / 单条批准 / 收尾确认全部停住。
+  const store = memoryStore()
+  const state = world({ store }).state
+  state.startProject({
+    name: 'demo',
+    goal: '把登录做出来',
+    acceptance: checked(['能登录']),
+    verify: OVERALL,
+  })
+  state.submitPlan({ parts: ONE_PART })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+  store.write('demo', {
+    project: store
+      .read('demo')
+      .project.replace(
+        '证明了什么：命令 check 跑过且退出码为 0',
+        '证明了什么：命令 check 跑过，退出码 0 且输出里有通过',
+      ),
+  })
+
+  assert.equal(state.nextPart().problem, stale)
+  assert.equal((await state.dispatchAll()).problem, stale)
+  assert.equal(state.verifyPart({ part: 'P1' }).problem, stale)
+  assert.equal(state.acceptRun({ summary: 'x', evidence: ['test：ok'] }).problem, stale)
+  assert.equal(state.approveCriteria({ by: 'user' }).problem, stale)
+  assert.equal(state.acceptProject({ by: 'user' }).problem, stale)
+
+  // 二、旧项目只有命令的整体核对：可看、可派分；要验收 / 收尾 / 单条批准 / 重批先补声明。
+  const legacyStore = memoryStore()
+  const legacy = world({ store: legacyStore }).state
+  legacy.startProject({
+    name: 'demo',
+    goal: '把登录做出来',
+    acceptance: checked(['能登录']),
+    verify: OVERALL,
+  })
+  legacy.submitPlan({ parts: ONE_PART })
+  assert.equal(legacy.approvePlan({ by: 'user' }).ok, true)
+  legacyStore.write('demo', {
+    project: legacyStore
+      .read('demo')
+      .project.replace(/^整体核对批准：.*\n/m, '')
+      .replace(/^证明了什么：.*\n/m, '')
+      .replace(/^没证明什么：.*\n/m, ''),
+  })
+
+  assert.equal(legacy.nextPart().ok, true, '已批准计划下的派分不被缺声明额外拦截')
+  assert.equal(legacy.verifyPart({ part: 'P1' }).problem, missing)
+  assert.equal(legacy.acceptRun({ summary: 'x', evidence: ['test：ok'] }).problem, missing)
+  assert.equal(legacy.approveCriteria({ by: 'user' }).problem, missing)
+  assert.equal(legacy.approvePlan({ by: 'user' }).problem, missing)
+})

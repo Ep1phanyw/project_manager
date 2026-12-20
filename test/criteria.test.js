@@ -8,6 +8,7 @@ import {
   refreshCheckApprovals,
   registrationPatch,
 } from '../lib/criteria.js'
+import { checkFingerprint } from '../lib/documents.js'
 
 /**
  * 「这份验收标准被收下了」= 四把指纹一起更新。
@@ -164,4 +165,84 @@ test('单独批准检查：缺声明的旧检查不写入批准；改了声明�
   assert.equal(refreshed.patch.checkApprovals[0].at, AT)
   assert.equal(refreshed.patch.checkApprovals[0].chg, AT)
   assert.notEqual(refreshed.patch.checkApprovals[0].hash, 'old')
+})
+
+// ── 整体核对进入计划批准契约 ────────────────────────────────
+
+const VERIFY = {
+  kind: 'command',
+  command: 'node test/run.js',
+  proves: 'node test/run.js 退出码 0，说明全量用例跑过',
+  notProves: '没验证真实界面交互',
+}
+
+test('批准：整体核对写自己的一把批准指纹，不占 AC 编号、不进 checkApprovals', () => {
+  const project = { acceptanceIds: [], contract: [], verify: VERIFY }
+  const applied = approvalPatch({ project, acceptance: ACCEPTANCE, at: AT })
+
+  assert.ok(applied.patch, applied.problem)
+  assert.deepEqual(applied.patch.verifyApproval, { hash: checkFingerprint(VERIFY), at: AT })
+  assert.equal(applied.patch.checkApprovals.length, 2, 'checkApprovals 里还是那两条 AC')
+  assert.equal(
+    applied.patch.checkApprovals.some((entry) => entry.id === '整体核对'),
+    false,
+  )
+})
+
+test('批准：整体核对缺声明时点名拒绝，不写任何指纹', () => {
+  const missing = { kind: 'command', command: 'node test/run.js' }
+  const applied = approvalPatch({
+    project: { acceptanceIds: [], contract: [], verify: missing },
+    acceptance: ACCEPTANCE,
+    at: AT,
+  })
+
+  assert.equal(applied.patch, undefined)
+  assert.match(applied.problem, /整体核对/)
+  assert.match(applied.problem, /证明了什么/)
+  assert.match(applied.problem, /没证明什么/)
+})
+
+test('只重钉整体核对：patch 只有 verifyApproval，不碰 AC 检查批准 / 内容指纹 / 编号 / 契约', () => {
+  const checkApprovals = [
+    { id: 'AC-1', hash: 'old1', at: '2026-01-01T00:00:00.000Z', chg: '2026-02-01T00:00:00.000Z' },
+    { id: 'AC-2', hash: 'old2', at: '2026-01-01T00:00:00.000Z', chg: '' },
+  ]
+  const project = {
+    acceptanceIds: [{ id: 'AC-1', retired: false }],
+    contract: [],
+    checkApprovals,
+    acceptanceHash: 'keep-me',
+    verify: VERIFY,
+  }
+
+  const reapproved = approvalPatch({
+    project,
+    acceptance: ACCEPTANCE,
+    at: AT,
+    reapproveVerify: true,
+  })
+
+  assert.ok(reapproved.patch, reapproved.problem)
+  assert.deepEqual(Object.keys(reapproved.patch), ['verifyApproval'])
+  assert.deepEqual(reapproved.patch.verifyApproval, { hash: checkFingerprint(VERIFY), at: AT })
+  assert.deepEqual(project.checkApprovals, checkApprovals, '传给它的 project 不被改写')
+})
+
+test('只重钉整体核对：整体核对缺声明时同样拒绝', () => {
+  const reapproved = approvalPatch({
+    project: {
+      acceptanceIds: [],
+      contract: [],
+      verify: { kind: 'command', command: 'node test/run.js' },
+    },
+    acceptance: ACCEPTANCE,
+    at: AT,
+    reapproveVerify: true,
+  })
+
+  assert.equal(reapproved.patch, undefined)
+  assert.match(reapproved.problem, /整体核对/)
+  assert.match(reapproved.problem, /证明了什么/)
+  assert.match(reapproved.problem, /没证明什么/)
 })

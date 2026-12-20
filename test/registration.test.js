@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { apply } from '../index.js'
-import { checked } from './fixtures.js'
+import { checked, overallCheck } from './fixtures.js'
 
 /**
  * 接线检查：装一次插件，确认命令与工具真的登记、卸载时真的移除。
@@ -1024,6 +1024,98 @@ test('manager_start 工具拒绝缺声明的新项目并点名，不落盘', asy
       },
     )
     assert.equal(existsSync(join(workspace.dir, '.scratch', 'demo')), false)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('整体核对接线：立项收带声明的检查对象；改声明后 /manager approve 直接重批并摊开新声明', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const { tools, commands, agent } = await installArmed(workspace.dir)
+    const start = tools.find((tool) => tool.name === 'manager_start')
+    const plan = tools.find((tool) => tool.name === 'manager_plan')
+    const verify = overallCheck('node test/run.js')
+
+    // 只传纯命令字符串：工具直接拒绝并点名，不落盘。
+    await assert.rejects(
+      () =>
+        start.execute(
+          { name: 'bad', goal: '做点事', acceptance: checked(['一条']), verify: 'node test/run.js' },
+          { agent },
+        ),
+      (error) => {
+        assert.match(error.message, /整体核对/)
+        assert.match(error.message, /检查对象/)
+        return true
+      },
+    )
+    assert.equal(existsSync(join(workspace.dir, '.scratch', 'bad')), false)
+
+    await start.execute(
+      { name: 'demo', goal: '做点事', acceptance: checked(['一条']), verify },
+      { agent },
+    )
+    const projectPath = join(workspace.dir, '.scratch', 'demo', 'project.md')
+    const written = readFileSync(projectPath, 'utf8')
+    assert.match(written, /## 核对/)
+    assert.match(written, /命令：node test\/run\.js/)
+    assert.match(written, /证明了什么：命令 node test\/run\.js 跑过且退出码为 0/)
+    assert.match(written, /没证明什么：没有覆盖这条整体核对之外的其它行为/)
+
+    const planned = await plan.execute(
+      { parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
+      { agent },
+    )
+    assert.match(planned.text, /整体核对/)
+    assert.match(planned.text, /证明了什么：命令 node test\/run\.js 跑过且退出码为 0/)
+    assert.match(planned.text, /没证明什么：没有覆盖这条整体核对之外的其它行为/)
+
+    // 批准回话也摊开整体核对的命令与声明。
+    const approved = await commands[0].handler({ rawInput: 'approve', agent })
+    assert.equal(approved.kind, 'success', approved.text)
+    assert.match(approved.text, /整体核对/)
+    assert.match(approved.text, /证明了什么：命令 node test\/run\.js 跑过且退出码为 0/)
+    assert.match(approved.text, /没证明什么：没有覆盖这条整体核对之外的其它行为/)
+
+    const before = readFileSync(projectPath, 'utf8')
+    const standardLine = before.split('\n').find((line) => line.startsWith('- AC-1 '))
+    assert.ok(standardLine, '批准后应有 AC-1 的检查批准记录')
+    assert.match(before, /整体核对批准：/)
+
+    // 只改整体核对的「证明了什么」：状态回到待批准，新声明可见。
+    writeFileSync(
+      projectPath,
+      before.replace(
+        '证明了什么：命令 node test/run.js 跑过且退出码为 0',
+        '证明了什么：命令 node test/run.js 跑过，退出码 0 且输出里有 pass',
+      ),
+      'utf8',
+    )
+    const changed = await commands[0].handler({ rawInput: 'status', agent })
+    assert.match(changed.text, /待批准/)
+    assert.match(changed.text, /整体核对在这次批准之后被改过/)
+    assert.match(changed.text, /证明了什么：命令 node test\/run\.js 跑过，退出码 0 且输出里有 pass/)
+
+    // 不重交计划，直接 /manager approve 重批：追加批准记录、只重钉整体核对。
+    const reapproved = await commands[0].handler({ rawInput: 'approve', agent })
+    assert.equal(reapproved.kind, 'success', reapproved.text)
+    assert.match(reapproved.text, /整体核对已重新批准/)
+    assert.match(reapproved.text, /证明了什么：命令 node test\/run\.js 跑过，退出码 0 且输出里有 pass/)
+    assert.match(reapproved.text, /没证明什么：没有覆盖这条整体核对之外的其它行为/)
+
+    const after = readFileSync(projectPath, 'utf8')
+    assert.equal(
+      after.split('\n').find((line) => line.startsWith('- AC-1 ')),
+      standardLine,
+      '重批整体核对不改 AC 检查的批准记录',
+    )
+    assert.equal(
+      (after.match(/^- \S+ 批准$/gm) ?? []).length,
+      2,
+      '追加了一条批准记录',
+    )
+    assert.match((await commands[0].handler({ rawInput: 'status', agent })).text, /执行/)
   } finally {
     workspace.cleanup()
   }

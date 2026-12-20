@@ -63,3 +63,20 @@ export function artifactCheck(text, path, extra = {}) {
     },
   }
 }
+
+/**
+ * 项目级整体核对：与普通命令检查同形 —— 命令 + 「证明了什么」「没证明什么」。
+ * 默认命令是 `check`，配合假命令执行器（退出码 0）就能过。
+ */
+export function overallCheck(command = 'check', extra = {}) {
+  return {
+    kind: 'command',
+    command,
+    proves: `命令 ${command} 跑过且退出码为 0`,
+    notProves: '没有覆盖这条整体核对之外的其它行为',
+    ...extra,
+  }
+}
+
+/** 默认整体核对：多数流程测试对内容不敏感，只要声明写全、默认能过。 */
+export const OVERALL = overallCheck()

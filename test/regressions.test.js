@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
+import { formatStatus } from '../lib/format.js'
 import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
 import { REVIEW, started } from './world.js'
@@ -142,4 +143,24 @@ test('验收通过后仍然不能再报阻塞 —— 老用例不许回退', asy
 
   assert.equal(result.ok, false)
   assert.match(result.problem, /验收通过/)
+})
+
+test('没有整体核对的项目不受整体核对声明闸门影响：不凭空要声明，也不出现整体核对段', async () => {
+  const { state } = started({ acceptance: checked(['一条']) })
+  assert.equal(
+    state.submitPlan({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] }).ok,
+    true,
+  )
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+
+  const { project } = state.status()
+  assert.equal(project.verify, null)
+  assert.equal(project.verifyMissingClaims, false)
+  assert.equal(project.verifyPending, false)
+  assert.equal(project.verifyApproval, null)
+  assert.doesNotMatch(formatStatus(project), /整体核对/)
+
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1', reason: '看过了' }).ok, true)
+  assert.equal(state.acceptRun({ summary: '逐条跑过', evidence: ['test：ok'] }).ok, true)
 })
