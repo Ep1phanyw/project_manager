@@ -5,7 +5,7 @@ import { projectDetail } from '../lib/panel-data.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked, judged, overallCheck } from './fixtures.js'
-import { REVIEW, writeRecords } from './world.js'
+import { REVIEW, manualClock, writeRecords } from './world.js'
 
 function approvedProject(report = null) {
   const store = memoryStore()
@@ -569,4 +569,116 @@ test('收尾验收的 AC 检查与整体核对快照进详情，确认卡与进�
     detail.decision.overall.claims.map((claim) => claim.label),
     ['证明了什么', '没证明什么'],
   )
+})
+
+test('待确认部分作废后：详情不再给确认卡，部分标需重验并带 stale 说明', async () => {
+  const clock = manualClock()
+  const store = memoryStore()
+  const state = createProjectState({
+    store,
+    now: clock.now,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => ({
+      ok: true,
+      report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+    }),
+  })
+  state.startProject({ name: 'demo', goal: '把界面做出来', acceptance: judged(['界面好看']) })
+  state.submitPlan({
+    parts: [{ title: '做界面', files: ['src/ui.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  state.approvePlan({ by: 'user' })
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+  let detail = projectDetail(state.status().project)
+  assert.equal(detail.decision.kind, 'confirm-part')
+  assert.equal(detail.parts[0].stale, false)
+  assert.deepEqual(detail.project.stalePending, [])
+
+  clock.tick()
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '请用户亲眼确认「界面好看」是否成立',
+        '请用户亲眼确认「界面好看」且重点突出',
+      ),
+  })
+  assert.equal(state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+
+  detail = projectDetail(state.status().project)
+  assert.equal(detail.decision.kind, null)
+  assert.equal(detail.project.acceptanceStale, false)
+  assert.deepEqual(detail.project.stalePending, ['P1'])
+  assert.equal(detail.parts[0].status, 'needs-reverify')
+  assert.equal(detail.parts[0].statusLabel, '按旧检查验过，需重验')
+  assert.equal(detail.parts[0].stale, true)
+  assert.equal(detail.acceptanceStage.state, 'none')
+})
+
+test('收尾旧结果作废后：详情不带确认卡，收尾进度带 stale 与旧快照；重跑后恢复确认卡', async () => {
+  const clock = manualClock()
+  const store = memoryStore()
+  const state = createProjectState({
+    store,
+    now: clock.now,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => ({
+      ok: true,
+      report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+    }),
+    runVerify: () => ({ ok: true, code: 0, output: 'ok' }),
+  })
+  state.startProject({
+    name: 'demo',
+    goal: '把登录做出来',
+    acceptance: checked(['能登录']),
+    verify: overallCheck('check'),
+  })
+  state.submitPlan({
+    parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  state.approvePlan({ by: 'user' })
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'accepted')
+  assert.equal(state.acceptRun({ summary: '逐条跑过', evidence: ['test：全绿'] }).ok, true)
+  let detail = projectDetail(state.status().project)
+  assert.equal(detail.decision.kind, 'confirm-acceptance')
+  assert.equal(detail.project.acceptanceStale, false)
+  assert.equal(detail.acceptanceStage.state, 'pending-confirmation')
+
+  clock.tick()
+  store.write('demo', {
+    project: store
+      .read('demo')
+      .project.replace(
+        '没证明什么：没有覆盖这条整体核对之外的其它行为',
+        '没证明什么：没验证真实浏览器里的点击',
+      ),
+  })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+
+  detail = projectDetail(state.status().project)
+  assert.equal(detail.decision.kind, null)
+  assert.equal(detail.project.acceptanceStale, true)
+  assert.equal(detail.acceptanceStage.state, 'needs-run')
+  assert.equal(detail.acceptanceStage.stale, true)
+  assert.equal(detail.parts[0].status, 'accepted', '整体核对改动不自动作废已通过的部分')
+  assert.equal(
+    detail.acceptanceStage.checks[0].claims[0].text,
+    '命令 check 的退出码是 0（本次假执行器固定通过）',
+  )
+  assert.equal(
+    detail.acceptanceStage.overall.claims[1].text,
+    '没有覆盖这条整体核对之外的其它行为',
+    '作废的旧材料仍展示当时的旧声明快照',
+  )
+
+  clock.tick()
+  assert.equal(state.acceptRun({ summary: '重跑过了', evidence: ['test：全绿'] }).ok, true)
+  detail = projectDetail(state.status().project)
+  assert.equal(detail.decision.kind, 'confirm-acceptance')
+  assert.equal(detail.project.acceptanceStale, false)
+  assert.equal(detail.acceptanceStage.state, 'pending-confirmation')
+  assert.equal(detail.acceptanceStage.overall.claims[1].text, '没验证真实浏览器里的点击')
 })

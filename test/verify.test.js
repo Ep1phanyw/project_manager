@@ -7,7 +7,7 @@ import { checkResultView } from '../lib/checks.js'
 import { formatStatus } from '../lib/format.js'
 import { memoryStore } from './memory-store.js'
 import { checked, judged } from './fixtures.js'
-import { REVIEW, approved } from './world.js'
+import { REVIEW, approved, manualClock } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -574,4 +574,65 @@ test('验收之后改声明并重批：旧记录保留旧快照，新验收写�
   assert.match(raw, /\[声明\] 证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）/)
   assert.match(raw, /\[声明\] 证明了什么：命令 check 重新跑过且退出码为 0（新声明）/)
   assert.match(raw, /\[声明\] 没证明什么：仍然没覆盖界面交互（新声明）/)
+})
+
+test('改声明并重批后：只重验受影响的部分，新结果重新算通过，未受影响的部分保持通过', async () => {
+  const clock = manualClock()
+  const { store, state } = approved({
+    now: clock.now,
+    acceptance: checked(['能甲', '能乙']),
+    parts: [
+      { title: '做甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] },
+      { title: '做乙', files: ['b.js'], evidence: 'test', covers: ['AC-2'] },
+    ],
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => DONE_REPORT,
+  })
+  await state.dispatchAll()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'accepted')
+  assert.equal(state.verifyPart({ part: 'P2' }).verdict, 'accepted')
+  const oldAccepted = state
+    .status('demo')
+    .project.records.find((record) => record.partId === 'P1' && record.status === 'accepted')
+
+  clock.tick()
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）',
+        '证明了什么：命令 check 的退出码是 0，且输出里有通过字样',
+      ),
+  })
+  assert.equal(state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+  let project = state.status('demo').project
+  assert.equal(project.partStatus.P1, 'needs-reverify')
+  assert.equal(project.partStatus.P2, 'accepted', '没改的标准所覆盖的部分保持原状')
+  assert.equal(project.verified.has('P2'), true)
+
+  clock.tick()
+  assert.equal(state.nextPart().part.id, 'P1')
+  await state.dispatchNext()
+  project = state.status('demo').project
+  assert.equal(project.partStatus.P1, 'done')
+  assert.equal(project.verified.has('P1'), false, '重新派分后旧通过不再算当前通过')
+  assert.equal(project.allPartsVerified, false)
+  assert.match(
+    state.acceptRun({ summary: '偷跑', evidence: ['test：ok'] }).problem,
+    /没验收通过/,
+    '重验途中不能拿旧通过去做收尾',
+  )
+
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'accepted')
+  project = state.status('demo').project
+  assert.equal(project.partStatus.P1, 'accepted')
+  assert.equal(project.verified.has('P1'), true)
+  assert.equal(project.allPartsVerified, true)
+
+  const accepted = project.records.filter(
+    (record) => record.partId === 'P1' && record.status === 'accepted',
+  )
+  assert.equal(accepted.length, 2)
+  assert.equal(accepted[0].checks[0].snapshot.proves, oldAccepted.checks[0].snapshot.proves)
+  assert.equal(accepted[1].checks[0].snapshot.proves, '命令 check 的退出码是 0，且输出里有通过字样')
 })

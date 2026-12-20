@@ -1244,6 +1244,13 @@ window.__ModuleLoader__.load({
                     '动了计划外的文件：' + part.stray.join('、') + (part.strayUnreliable ? '（同时有几块活在跑时归属不可靠，仅供参考）' : ''),
                   )
                 : null,
+            part.stale
+              ? h(
+                  'div',
+                  { className: 'pp-warn' },
+                  '这块活的旧待确认结果已经作废：它覆盖的检查或声明后来改过并重新批准了，不能再点头；重新派分并验收后才能算完成。',
+                )
+              : null,
             part.latestCheck
               ? h(
                   'div',
@@ -1308,13 +1315,26 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'pp-card' },
           h('p', { className: 'pp-text' }, lines[stage.state] || lines.none),
+          stage.stale === true
+            ? h(
+                'div',
+                { className: 'pp-warn' },
+                '上一轮收尾验收的旧结果已经作废：之后有检查或声明改过并重新批准了，旧结果不能再确认，要重新跑一遍再点头。',
+              )
+            : null,
           stage.summary ? h('p', { className: 'pp-text' }, '摘要：' + stage.summary) : null,
           evidenceLines(stage.evidence),
           stage.checks && stage.checks.length > 0
             ? h(
                 'div',
                 { className: 'pp-review-box' },
-                h('div', { className: 'pp-meta' }, '最近一次收尾验收重跑的检查与当时声明'),
+                h(
+                  'div',
+                  { className: 'pp-meta' },
+                  stage.stale === true
+                    ? '已作废的上一轮收尾验收重跑的检查与当时声明（仅作历史）'
+                    : '最近一次收尾验收重跑的检查与当时声明',
+                ),
                 checkViewNodes(stage.checks),
               )
             : null,
@@ -1322,7 +1342,12 @@ window.__ModuleLoader__.load({
             ? h(
                 'div',
                 { className: 'pp-review-box' },
-                h('div', { className: 'pp-meta' }, '整体核对（项目级命令检查，不占 AC 编号）'),
+                h(
+                  'div',
+                  { className: 'pp-meta' },
+                  '整体核对（项目级命令检查，不占 AC 编号）' +
+                    (stage.stale === true ? '（旧结果，已作废，仅作历史）' : ''),
+                ),
                 checkViewNodes([stage.overall]),
               )
             : null,

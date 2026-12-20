@@ -5,7 +5,7 @@ import { createProjectState } from '../lib/project-state.js'
 import { formatStatus } from '../lib/format.js'
 import { projectDetail } from '../lib/panel-data.js'
 import { memoryStore } from './memory-store.js'
-import { REVIEW, approved, world } from './world.js'
+import { REVIEW, approved, manualClock, world } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -593,4 +593,78 @@ test('证据快照从验收到收尾：通过、待确认与整体核对都按�
   assert.equal(acceptanceDetail.decision.overall.claims[0].text, OVERALL.proves)
   assert.deepEqual(acceptanceDetail.acceptanceStage.checks, acceptanceDetail.decision.checks)
   assert.deepEqual(acceptanceDetail.acceptanceStage.overall, acceptanceDetail.decision.overall)
+})
+
+test('改声明并重批端到端：旧待确认部分与旧收尾作废，重验重跑后新快照生效', async () => {
+  const clock = manualClock()
+  const { store, state } = world({
+    now: clock.now,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => REPORT,
+  })
+  assert.equal(
+    start(state, [COMMAND, JUDGED]).ok,
+    true,
+  )
+  state.submitPlan({
+    parts: [{ title: '做全套', files: ['a.js'], evidence: 'test', covers: ['AC-1', 'AC-2'] }],
+  })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+  assert.equal(state.confirmPart({ by: 'user', part: 'P1' }).ok, true)
+  assert.equal(state.acceptRun({ summary: '逐条跑过', evidence: ['test：全绿'] }).ok, true)
+
+  clock.tick()
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '- 证明了什么：命令 node --test 跑完且退出码为 0',
+        '- 证明了什么：命令 node --test 跑过，退出码为 0 且输出里有通过字样',
+      ),
+  })
+  assert.equal(state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+  let project = state.status('demo').project
+  assert.equal(project.partStatus.P1, 'needs-reverify')
+  assert.equal(project.acceptancePending, false)
+  assert.equal(project.acceptanceStale, true)
+  assert.equal(project.decision.kind, null)
+  const refused = state.acceptProject({ by: 'user' })
+  assert.equal(refused.ok, false)
+  assert.match(refused.problem, /旧结果已作废/)
+
+  clock.tick()
+  assert.equal(state.nextPart().part.id, 'P1')
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+  assert.equal(state.confirmPart({ by: 'user', part: 'P1' }).ok, true)
+  project = state.status('demo').project
+  assert.equal(project.allPartsVerified, true)
+  assert.equal(project.acceptanceStage.state, 'needs-run')
+  assert.equal(project.acceptanceStage.stale, true)
+  assert.equal(project.decision.kind, null)
+
+  clock.tick()
+  assert.equal(state.acceptRun({ summary: '重新跑过', evidence: ['test：全绿'] }).ok, true)
+  project = state.status('demo').project
+  assert.equal(project.decision.kind, 'confirm-acceptance')
+  assert.equal(project.acceptanceStale, false)
+  const runs = project.acceptanceRun.filter(
+    (record) => record.status === 'needs-user-verification' && record.checks?.length > 0,
+  )
+  assert.equal(runs.length, 2)
+  assert.equal(runs[0].checks[0].snapshot.proves, '命令 node --test 跑完且退出码为 0')
+  assert.equal(
+    runs[1].checks[0].snapshot.proves,
+    '命令 node --test 跑过，退出码为 0 且输出里有通过字样',
+  )
+  const pendingPart = project.records.filter(
+    (record) => record.partId === 'P1' && record.status === 'needs-user-verification',
+  )
+  assert.equal(pendingPart.length, 2)
+  assert.equal(pendingPart[0].checks[1].snapshot.lookFor, '打开界面亲眼看布局与文案是否顺眼')
+  assert.equal(pendingPart[1].checks[1].snapshot.lookFor, '打开界面亲眼看布局与文案是否顺眼')
+  assert.equal(state.acceptProject({ by: 'user' }).ok, true)
+  assert.equal(state.status('demo').project.allDone, true)
 })

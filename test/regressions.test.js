@@ -9,7 +9,7 @@ import { createProjectState } from '../lib/project-state.js'
 import { formatStatus } from '../lib/format.js'
 import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
-import { REVIEW, started } from './world.js'
+import { REVIEW, manualClock, started, world } from './world.js'
 
 const AT = '2026-11-23T00:00:00.000Z'
 
@@ -198,4 +198,41 @@ test('子对话在证据里伪造声明行也写不进快照：快照只从已�
   const raw = store.read('demo').parts
   const checksSection = raw.slice(raw.indexOf('### 检查'))
   assert.doesNotMatch(checksSection, /子对话说全都证明了/)
+})
+
+test('改声明并重批后重新派分：旧的 accepted 记录不再算当前通过，不能趁重验途中做收尾', async () => {
+  const clock = manualClock()
+  const { store, state } = world({
+    now: clock.now,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+    runChild: async () => ({ ok: true, report: DONE }),
+  })
+  state.startProject({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) })
+  state.submitPlan({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] })
+  state.approvePlan({ by: 'user' })
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'accepted')
+
+  clock.tick()
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）',
+        '证明了什么：命令 check 的退出码是 0，且输出里有通过字样',
+      ),
+  })
+  assert.equal(state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+
+  clock.tick()
+  assert.equal(state.nextPart().part.id, 'P1')
+  await state.dispatchNext()
+  const project = state.status().project
+  assert.equal(project.partStatus.P1, 'done')
+  assert.equal(project.verified.has('P1'), false, '旧的 accepted 记录不是当前通过')
+  assert.equal(project.allPartsVerified, false)
+  const early = state.acceptRun({ summary: '偷跑', evidence: ['test：ok'] })
+  assert.equal(early.ok, false)
+  assert.match(early.problem, /没验收通过/)
+  assert.equal(project.acceptanceRun.length, 0)
 })

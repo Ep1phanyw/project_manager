@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createProjectState } from '../lib/project-state.js'
 import { formatStatus } from '../lib/format.js'
 import { memoryStore } from './memory-store.js'
-import { REVIEW, world } from './world.js'
+import { REVIEW, manualClock, world } from './world.js'
 import { checked } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -15,11 +15,12 @@ const DONE = {
 }
 
 /** 部分验收时检查过；收尾时可以换成 fail，模拟「合起来跑就崩」。 */
-function scenario({ verify = null } = {}) {
+function scenario({ verify = null, now } = {}) {
   const control = { code: 0 }
   const store = memoryStore()
   const state = world({
     store,
+    ...(now ? { now } : {}),
     runCommand: () => ({
       code: control.code,
       output: control.code === 0 ? 'ok' : '断言失败',
@@ -229,4 +230,96 @@ test('收尾确认卡与状态带齐整体核对的命令、结果和两项声�
   const doneText = formatStatus(done)
   assert.match(doneText, /已确认 —— 项目完成/)
   assert.match(doneText, /整体核对 通过/)
+})
+
+test('整体核对改后重批：待确认的收尾验收旧结果作废，重跑后新结果带新整体核对快照', async () => {
+  const clock = manualClock()
+  const { store, state } = scenario({ verify: OVERALL, now: clock.now })
+  await finishPart(state)
+  assert.equal(state.acceptRun({ summary: 'AC-1 跑过', evidence: ['test：全绿'] }).ok, true)
+  let project = state.status().project
+  assert.equal(project.decision.kind, 'confirm-acceptance')
+  const old = project.acceptanceRun.at(-1)
+  assert.equal(old.overall.snapshot.notProves, '整体核对没验证真实界面')
+
+  clock.tick()
+  store.write('demo', {
+    project: store
+      .read('demo')
+      .project.replace(
+        `没证明什么：${OVERALL.notProves}`,
+        '没证明什么：没验证真实浏览器里的点击',
+      ),
+  })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+
+  project = state.status().project
+  assert.equal(project.verifyPending, false)
+  assert.equal(project.acceptanceStale, true)
+  assert.equal(project.acceptancePending, false)
+  assert.equal(project.decision.kind, null)
+  assert.equal(project.allDone, false)
+  assert.equal(project.acceptanceStage.state, 'needs-run')
+  assert.equal(project.acceptanceStage.stale, true)
+  assert.equal(project.verified.has('P1'), true, '整体核对改动不自动作废已通过的部分')
+  const refused = state.acceptProject({ by: 'user' })
+  assert.equal(refused.ok, false)
+  assert.match(refused.problem, /旧结果已作废/)
+  assert.match(refused.problem, /manager_accept/)
+  const text = formatStatus(project)
+  assert.match(text, /上一轮收尾验收的旧结果已作废/)
+  assert.match(text, /整体核对（项目级命令检查，不占 AC 编号）（旧结果，已作废，仅作历史）/)
+
+  clock.tick()
+  assert.equal(state.acceptRun({ summary: '重跑过了', evidence: ['test：全绿'] }).ok, true)
+  project = state.status().project
+  assert.equal(project.decision.kind, 'confirm-acceptance')
+  assert.equal(project.acceptanceStale, false)
+  const runs = project.acceptanceRun.filter(
+    (record) => record.status === 'needs-user-verification' && record.overall,
+  )
+  assert.equal(runs.length, 2, '旧收尾记录仍在，新收尾另记一条')
+  assert.equal(runs[0].overall.snapshot.notProves, '整体核对没验证真实界面')
+  assert.equal(runs[1].overall.snapshot.notProves, '没验证真实浏览器里的点击')
+  assert.equal(state.acceptProject({ by: 'user' }).ok, true)
+  assert.equal(state.status().project.allDone, true)
+})
+
+test('已确认完成的项目：整体核对改过并重批后不再算完成，必须重跑收尾再确认', async () => {
+  const clock = manualClock()
+  const { store, state } = scenario({ verify: OVERALL, now: clock.now })
+  await finishPart(state)
+  assert.equal(state.acceptRun({ summary: 'AC-1 跑过', evidence: ['test：全绿'] }).ok, true)
+  assert.equal(state.acceptProject({ by: 'user' }).ok, true)
+  assert.equal(state.status().project.allDone, true)
+
+  clock.tick()
+  store.write('demo', {
+    project: store
+      .read('demo')
+      .project.replace(
+        `没证明什么：${OVERALL.notProves}`,
+        '没证明什么：没验证真实浏览器里的点击',
+      ),
+  })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+
+  let project = state.status().project
+  assert.equal(project.verifyPending, false)
+  assert.equal(project.allDone, false, '旧收尾确认不能再给新声明背书')
+  assert.equal(project.acceptanceStale, true)
+  assert.equal(project.acceptancePending, false)
+  assert.equal(project.acceptanceStage.state, 'needs-run')
+  assert.equal(project.acceptanceStage.stale, true)
+  assert.equal(project.decision.kind, null)
+  assert.equal(project.phase, 'acceptance')
+  assert.match(formatStatus(project), /阶段：待收尾验收/)
+  const refused = state.acceptProject({ by: 'user' })
+  assert.equal(refused.ok, false)
+  assert.match(refused.problem, /旧结果已作废/)
+
+  clock.tick()
+  assert.equal(state.acceptRun({ summary: '重新跑过', evidence: ['test：全绿'] }).ok, true)
+  assert.equal(state.acceptProject({ by: 'user' }).ok, true)
+  assert.equal(state.status().project.allDone, true)
 })

@@ -17,8 +17,8 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { REVIEW, world, writeRecords } from './world.js'
-import { checked, OVERALL } from './fixtures.js'
+import { REVIEW, manualClock, world, writeRecords } from './world.js'
+import { checked, judged, OVERALL } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 const CONTRACT_FILE = 'test/login.test.js'
@@ -503,4 +503,83 @@ test('整体核对闸门：改过要求重新批准计划；旧检查缺声明�
   assert.equal(legacy.acceptRun({ summary: 'x', evidence: ['test：ok'] }).problem, missing)
   assert.equal(legacy.approveCriteria({ by: 'user' }).problem, missing)
   assert.equal(legacy.approvePlan({ by: 'user' }).problem, missing)
+})
+
+test('改检查 / 声明并重批后：旧待确认部分与旧收尾结果都拒绝确认，文案点名原因与出路', async () => {
+  // ── 待确认的部分 ───────────────────────────────────────────
+  const clock = manualClock()
+  const { store, state } = world({ now: clock.now, runChild: async () => DONE })
+  state.startProject({
+    name: 'demo',
+    goal: '把登录做出来',
+    acceptance: judged(['界面好看']),
+  })
+  state.submitPlan({ parts: ONE_PART })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+
+  // 改了声明却没批准：旧材料不能先点头，新声明也不能提前参与判定。
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '- 请你看什么：请用户亲眼确认「界面好看」是否成立',
+        '- 请你看什么：请用户亲眼确认「界面好看」且重点突出',
+      ),
+  })
+  assert.equal(
+    state.confirmPart({ by: 'user', part: 'P1' }).problem,
+    '部分 P1 覆盖的标准检查还没批准：AC-1 —— 先用 /manager approve-criteria 批准，再重新验收它',
+  )
+
+  clock.tick()
+  assert.equal(state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+  assert.equal(
+    state.confirmPart({ by: 'user', part: 'P1' }).problem,
+    '部分 P1 的旧待确认结果已作废：它覆盖的检查或声明后来改过并重新批准了，不能再按旧材料确认；请重新派分并验收它',
+  )
+  assert.equal(
+    state.declinePart({ by: 'user', part: 'P1', reason: '不行' }).problem,
+    '部分 P1 的旧待确认结果已作废：它覆盖的检查或声明后来改过并重新批准了，不能再按旧材料打回；请重新派分并验收它',
+  )
+
+  // ── 待确认的收尾验收 ───────────────────────────────────────
+  const clock2 = manualClock()
+  const built = world({ now: clock2.now, runChild: async () => DONE })
+  built.state.startProject({
+    name: 'demo',
+    goal: '把登录做出来',
+    acceptance: checked(['能登录']),
+    verify: OVERALL,
+  })
+  built.state.submitPlan({ parts: ONE_PART })
+  assert.equal(built.state.approvePlan({ by: 'user' }).ok, true)
+  await built.state.dispatchNext()
+  assert.equal(built.state.verifyPart({ part: 'P1' }).verdict, 'accepted')
+  assert.equal(
+    built.state.acceptRun({ summary: '逐条跑过', evidence: ['test：全绿'] }).ok,
+    true,
+  )
+
+  // 改了 AC 声明却没批准：旧收尾结果也不能先点头。
+  built.store.write('demo', {
+    acceptance: built.store
+      .read('demo')
+      .acceptance.replace(
+        '- 证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）',
+        '- 证明了什么：命令 check 的退出码是 0，且输出里有通过字样',
+      ),
+  })
+  assert.equal(
+    built.state.acceptProject({ by: 'user' }).problem,
+    '这些标准的检查还没批准：AC-1 —— 先 /manager approve-criteria 批准，再重新跑收尾验收',
+  )
+
+  clock2.tick()
+  assert.equal(built.state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+  assert.equal(
+    built.state.acceptProject({ by: 'user' }).problem,
+    '上一轮收尾验收的旧结果已作废：那次重跑之后有检查或声明改过并重新批准了（或计划被重新批准），旧结果不能再确认；先重新验收受影响的部分，再用 manager_accept 重新跑一遍收尾验收',
+  )
 })

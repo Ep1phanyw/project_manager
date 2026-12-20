@@ -1502,3 +1502,50 @@ test('收尾确认卡与收尾进度都画出 AC 检查与整体核对的声明�
   assert.match(stageText, /整体核对（项目级命令检查，不占 AC 编号）/)
   assert.match(stageText, /证明了什么：整体核对：check 退出码 0/)
 })
+
+test('作废的旧结果：部分标需重验并说明，收尾进度写明旧结果已作废', () => {
+  const partText = textOf(
+    pure.renderParts([
+      {
+        ...aPart({
+          attempt: 1,
+          status: 'needs-user-verification',
+          statusLabel: '按旧检查验过，需重验',
+          checks: [JUDGED_VIEW],
+        }),
+        stale: true,
+      },
+    ]),
+  )
+  assert.match(partText, /按旧检查验过，需重验/)
+  assert.match(partText, /旧待确认结果已经作废/)
+  assert.match(partText, /不能再点头/)
+  assert.match(partText, /重新派分并验收/)
+  assert.match(partText, /请你看什么：打开面板看按钮文案/)
+
+  const overall = overallResultView({
+    command: 'check',
+    ok: true,
+    code: 0,
+    snapshot: {
+      kind: 'machine',
+      proves: '整体核对：check 退出码 0',
+      notProves: '整体核对没验证真实界面',
+    },
+  })
+  const stageText = textOf(
+    pure.renderAcceptance({
+      state: 'needs-run',
+      stale: true,
+      summary: '跑过了',
+      evidence: ['test：全绿'],
+      checks: [PASS_VIEW],
+      overall,
+    }),
+  )
+  assert.match(stageText, /旧结果已经作废/)
+  assert.match(stageText, /已作废的上一轮收尾验收重跑的检查与当时声明（仅作历史）/)
+  assert.match(stageText, /整体核对（项目级命令检查，不占 AC 编号）（旧结果，已作废，仅作历史）/)
+  assert.match(stageText, /证明了什么：命令 check 退出码 0/)
+  assert.match(stageText, /证明了什么：整体核对：check 退出码 0/)
+})

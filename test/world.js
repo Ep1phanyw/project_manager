@@ -16,6 +16,20 @@ import { memoryStore } from './memory-store.js'
 export const AT = '2026-11-23T06:00:00.000Z'
 
 /**
+ * 可手动拨的时钟：让「改声明并重批」与「重新验收 / 重跑收尾」落在不同时间。
+ * 默认的固定时钟会把两件事压在同一毫秒，没法区分「旧结果」与「重批之后的新结果」。
+ */
+export function manualClock(start = AT) {
+  const box = { at: start }
+  box.now = () => Date.parse(box.at)
+  box.tick = (next) => {
+    box.at = next ?? new Date(Date.parse(box.at) + 60_000).toISOString()
+    return box.at
+  }
+  return box
+}
+
+/**
  * 报「完成」时必须附带的三段审查（架构 / 标准 / 规格），每条带文件位置；
  * 架构轴还要各有一条以「接口：」「接口变化：」开头的条目（接口先讲清）。
  *

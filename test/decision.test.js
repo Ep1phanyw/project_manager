@@ -7,8 +7,8 @@ import { projectDetail } from '../lib/panel-data.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 // 台账用共享的 writeRecords：手写 parts.md 的格式只有 test/world.js:134 一份。
-import { REVIEW, started as worldStarted, writeRecords } from './world.js'
-import { checked, judged } from './fixtures.js'
+import { REVIEW, manualClock, started as worldStarted, world, writeRecords } from './world.js'
+import { checked, judged, overallCheck } from './fixtures.js'
 
 function machine({ report = null, failing = [], processId = undefined, ...rest } = {}) {
   // 其余注入原样转发（commandName 这类配置别在测试辅助里悄悄丢掉）。
@@ -506,4 +506,98 @@ test('收尾确认卡与收尾进度都带 AC 检查与整体核对的声明快�
   const detail = projectDetail(project)
   assert.deepEqual(detail.decision, project.decision)
   assert.deepEqual(detail.acceptanceStage, project.acceptanceStage)
+})
+
+test('待确认部分作废后：裁决里不再等它，状态文本说清旧结果作废', async () => {
+  const clock = manualClock()
+  const { store, state } = world({
+    now: clock.now,
+    runChild: async () => ({
+      ok: true,
+      report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+    }),
+  })
+  state.startProject({ name: 'demo', goal: '把界面做出来', acceptance: judged(['界面好看']) })
+  state.submitPlan({
+    parts: [{ title: '做界面', files: ['ui.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  state.approvePlan({ by: 'user' })
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+  assert.equal(state.status().project.decision.kind, 'confirm-part')
+
+  clock.tick()
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '请用户亲眼确认「界面好看」是否成立',
+        '请用户亲眼确认「界面好看」且重点突出',
+      ),
+  })
+  assert.equal(state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+
+  const project = state.status().project
+  assert.equal(project.decision.kind, null)
+  assert.equal(project.acceptancePending, false)
+  assert.equal(project.allPartsVerified, false)
+  assert.deepEqual(project.stalePending, ['P1'])
+  assert.equal(project.partStatus.P1, 'needs-reverify')
+  assert.equal(project.acceptanceStage.state, 'none')
+  assert.match(formatStatus(project), /旧待确认结果已作废/)
+  assert.deepEqual(openDecision(project), project.decision, '纯函数重复算结果一样')
+})
+
+test('已确认的收尾结果作废后：收尾进度变成需重跑并带 stale 标记，裁决不再给确认卡', async () => {
+  const clock = manualClock()
+  const { store, state } = world({
+    now: clock.now,
+    runChild: async () => ({
+      ok: true,
+      report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+    }),
+    runVerify: () => ({ ok: true, code: 0, output: 'ok' }),
+  })
+  state.startProject({
+    name: 'demo',
+    goal: '把登录做出来',
+    acceptance: checked(['能登录']),
+    verify: overallCheck('check'),
+  })
+  state.submitPlan({
+    parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  state.approvePlan({ by: 'user' })
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'accepted')
+  assert.equal(state.acceptRun({ summary: '跑过了', evidence: ['test：全绿'] }).ok, true)
+  let project = state.status().project
+  assert.equal(project.acceptanceStage.state, 'pending-confirmation')
+  assert.equal(project.decision.kind, 'confirm-acceptance')
+  const oldChecks = project.acceptanceStage.checks
+
+  clock.tick()
+  store.write('demo', {
+    project: store
+      .read('demo')
+      .project.replace(
+        '没证明什么：没有覆盖这条整体核对之外的其它行为',
+        '没证明什么：没验证真实浏览器里的点击',
+      ),
+  })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+
+  project = state.status().project
+  assert.equal(project.decision.kind, null)
+  assert.equal(project.acceptancePending, false)
+  assert.equal(project.acceptanceStale, true)
+  assert.equal(project.acceptanceStage.state, 'needs-run')
+  assert.equal(project.acceptanceStage.stale, true)
+  assert.equal(project.acceptanceStage.summary, '跑过了')
+  assert.deepEqual(project.acceptanceStage.checks, oldChecks, '旧材料仍带着旧声明快照，只作历史')
+  const text = formatStatus(project)
+  assert.match(text, /上一轮收尾验收的旧结果已作废/)
+  assert.match(text, /重新跑一遍上面的验收标准/)
+  assert.deepEqual(acceptanceStage(project), project.acceptanceStage, '纯函数重复算结果一样')
+  assert.deepEqual(openDecision(project), project.decision)
 })

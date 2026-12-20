@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { formatStatus } from '../lib/format.js'
 import { projectDetail } from '../lib/panel-data.js'
 import { judged } from './fixtures.js'
-import { REPORTS, REVIEW, approved, twoParts, writeRecords } from './world.js'
+import { REPORTS, REVIEW, approved, manualClock, twoParts, world, writeRecords } from './world.js'
 
 /**
  * 同一份判定必须只有一套话：裁决（decision.js）与状态机的闸门都走 `waitingOf`。
@@ -113,4 +113,43 @@ test('多个部分同时待确认：状态文本与面板候选带的是同一�
     project.decision.candidates.map((item) => item.checks),
     '面板与状态读同一份候选材料',
   )
+})
+
+test('待确认部分作废后：裁决不再等它，派分也能重新派它 —— 两边说的是同一件事', async () => {
+  const clock = manualClock()
+  const { store, state } = world({
+    now: clock.now,
+    runChild: async () => ({
+      ok: true,
+      report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+    }),
+  })
+  state.startProject({ name: 'demo', goal: '把界面做出来', acceptance: judged(['界面好看']) })
+  state.submitPlan({
+    parts: [{ title: '做界面', files: ['ui.js'], evidence: 'test', covers: ['AC-1'] }],
+  })
+  state.approvePlan({ by: 'user' })
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+  assert.equal(state.status().project.decision.kind, 'confirm-part')
+  assert.equal(state.nextPart().ok, false, '在等确认时不该还能派')
+
+  clock.tick()
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '请用户亲眼确认「界面好看」是否成立',
+        '请用户亲眼确认「界面好看」且重点突出',
+      ),
+  })
+  assert.equal(state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+
+  const project = state.status().project
+  assert.equal(project.decision.kind, null)
+  assert.equal(project.decision.alsoWaiting, 0)
+  assert.deepEqual(project.stalePending, ['P1'])
+  const next = state.nextPart()
+  assert.equal(next.ok, true, next.problem)
+  assert.equal(next.part.id, 'P1')
 })

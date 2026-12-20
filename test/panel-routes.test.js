@@ -17,7 +17,7 @@ import { doctorReportForWorkspace, registerPanelRoutes } from '../lib/host.js'
 import { createProjectState } from '../lib/project-state.js'
 import { createFsStore } from '../lib/store.js'
 import { checked, judged, overallCheck } from './fixtures.js'
-import { REVIEW } from './world.js'
+import { REVIEW, manualClock } from './world.js'
 
 /** 绝对路径要按平台取：CI 跑在 Linux 上，`C:\work` 在那边不是绝对路径。 */
 const WORKSPACE = process.platform === 'win32' ? 'C:\\work' : '/work'
@@ -39,6 +39,18 @@ function makeProject(dir, name) {
 
 async function call(api, path, { method = 'GET' } = {}) {
   const response = await api.handle(new Request(`http://local${path}`, { method }))
+  return { status: response.status, body: await response.json() }
+}
+
+/** 同源写请求：面板的裁决入口只收 POST + JSON。 */
+async function postGate(api, payload) {
+  const response = await api.handle(
+    new Request(`http://local${PANEL_PREFIX}/gate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  )
   return { status: response.status, body: await response.json() }
 }
 
@@ -149,6 +161,181 @@ test('列表行与详情都带宿主算好的文案与裁决，不再自带 pend
     // 这两样是旧的第二份推导，删掉之后不该再从线上回魂。
     assert.equal(detail.body.pending, undefined)
     assert.equal(detail.body.final, undefined)
+  } finally {
+    cleanup()
+  }
+})
+
+test('待确认部分作废后：面板不再给确认卡，同源 confirmPart 拒绝旧材料，重验后可再确认', async () => {
+  const { dir, cleanup } = temp()
+  try {
+    const clock = manualClock()
+    const store = createFsStore(join(dir, '.scratch'))
+    const state = createProjectState({
+      store,
+      now: clock.now,
+      runCommand: () => ({ code: 0, output: 'ok' }),
+      runChild: async () => ({
+        ok: true,
+        report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+      }),
+    })
+    state.startProject({ name: 'demo', goal: '把界面做出来', acceptance: judged(['界面好看']) })
+    state.submitPlan({
+      parts: [{ title: '做界面', files: ['src/ui.js'], evidence: 'test', covers: ['AC-1'] }],
+    })
+    state.approvePlan({ by: 'user' })
+    await state.dispatchNext()
+    assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+
+    const api = createPanelApi({ createState: () => state })
+    const detailUrl = `${PANEL_PREFIX}/project?workspace=${encodeURIComponent(dir)}&name=demo`
+    let detail = await call(api, detailUrl)
+    assert.equal(detail.body.decision.kind, 'confirm-part')
+    assert.equal(detail.body.parts[0].stale, false)
+
+    clock.tick()
+    const acceptanceFile = join(dir, '.scratch', 'demo', 'acceptance.md')
+    writeFileSync(
+      acceptanceFile,
+      readFileSync(acceptanceFile, 'utf8').replace(
+        '请用户亲眼确认「界面好看」是否成立',
+        '请用户亲眼确认「界面好看」且重点突出',
+      ),
+      'utf8',
+    )
+    const approved = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'approveCriteria',
+      ids: ['AC-1'],
+    })
+    assert.equal(approved.status, 200)
+    assert.equal(approved.body.ok, true, approved.body.problem)
+
+    detail = await call(api, detailUrl)
+    assert.equal(detail.body.decision.kind, null)
+    assert.equal(detail.body.parts[0].status, 'needs-reverify')
+    assert.equal(detail.body.parts[0].stale, true)
+    assert.deepEqual(detail.body.project.stalePending, ['P1'])
+
+    const refused = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'confirmPart',
+      part: 'P1',
+    })
+    assert.equal(refused.status, 200)
+    assert.equal(refused.body.ok, false)
+    assert.match(refused.body.problem, /旧待确认结果已作废/)
+    assert.match(refused.body.problem, /重新派分并验收/)
+    assert.equal(state.status('demo').project.partStatus.P1, 'needs-reverify', '拒绝不改状态')
+
+    clock.tick()
+    assert.equal(state.nextPart().part.id, 'P1')
+    await state.dispatchNext()
+    assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+    detail = await call(api, detailUrl)
+    assert.equal(detail.body.decision.kind, 'confirm-part')
+    assert.equal(detail.body.parts[0].stale, false)
+
+    const confirmed = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'confirmPart',
+      part: 'P1',
+    })
+    assert.equal(confirmed.status, 200)
+    assert.equal(confirmed.body.ok, true, confirmed.body.problem)
+    assert.equal(state.status('demo').project.verified.has('P1'), true)
+  } finally {
+    cleanup()
+  }
+})
+
+test('收尾旧结果作废后：面板不再给确认卡，同源 acceptProject 拒绝旧结果，重跑后可再确认', async () => {
+  const { dir, cleanup } = temp()
+  try {
+    const clock = manualClock()
+    const store = createFsStore(join(dir, '.scratch'))
+    const state = createProjectState({
+      store,
+      now: clock.now,
+      runCommand: () => ({ code: 0, output: 'ok' }),
+      runChild: async () => ({
+        ok: true,
+        report: { status: 'done', summary: '做完了', evidence: ['test：全绿'], review: REVIEW },
+      }),
+      runVerify: () => ({ ok: true, code: 0, output: 'ok' }),
+    })
+    state.startProject({
+      name: 'demo',
+      goal: '把登录做出来',
+      acceptance: checked(['能登录']),
+      verify: overallCheck('check'),
+    })
+    state.submitPlan({
+      parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }],
+    })
+    state.approvePlan({ by: 'user' })
+    await state.dispatchNext()
+    assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'accepted')
+    assert.equal(state.acceptRun({ summary: '逐条跑过', evidence: ['test：全绿'] }).ok, true)
+
+    const api = createPanelApi({ createState: () => state })
+    const detailUrl = `${PANEL_PREFIX}/project?workspace=${encodeURIComponent(dir)}&name=demo`
+    let detail = await call(api, detailUrl)
+    assert.equal(detail.body.decision.kind, 'confirm-acceptance')
+
+    clock.tick()
+    const projectFile = join(dir, '.scratch', 'demo', 'project.md')
+    writeFileSync(
+      projectFile,
+      readFileSync(projectFile, 'utf8').replace(
+        '没证明什么：没有覆盖这条整体核对之外的其它行为',
+        '没证明什么：没验证真实浏览器里的点击',
+      ),
+      'utf8',
+    )
+    const reapproved = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'approvePlan',
+    })
+    assert.equal(reapproved.status, 200)
+    assert.equal(reapproved.body.ok, true, reapproved.body.problem)
+
+    detail = await call(api, detailUrl)
+    assert.equal(detail.body.decision.kind, null)
+    assert.equal(detail.body.project.acceptanceStale, true)
+    assert.equal(detail.body.acceptanceStage.state, 'needs-run')
+    assert.equal(detail.body.acceptanceStage.stale, true)
+    assert.equal(detail.body.parts[0].status, 'accepted')
+
+    const refused = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'acceptProject',
+    })
+    assert.equal(refused.status, 200)
+    assert.equal(refused.body.ok, false)
+    assert.match(refused.body.problem, /旧结果已作废/)
+    assert.equal(state.status('demo').project.allDone, false)
+
+    clock.tick()
+    assert.equal(state.acceptRun({ summary: '重跑过了', evidence: ['test：全绿'] }).ok, true)
+    detail = await call(api, detailUrl)
+    assert.equal(detail.body.decision.kind, 'confirm-acceptance')
+    assert.equal(detail.body.project.acceptanceStale, false)
+
+    const confirmed = await postGate(api, {
+      workspace: dir,
+      name: 'demo',
+      gate: 'acceptProject',
+    })
+    assert.equal(confirmed.status, 200)
+    assert.equal(confirmed.body.ok, true, confirmed.body.problem)
+    assert.equal(state.status('demo').project.allDone, true)
   } finally {
     cleanup()
   }
