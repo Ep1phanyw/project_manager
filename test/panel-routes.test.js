@@ -136,6 +136,15 @@ test('列表行与详情都带宿主算好的文案与裁决，不再自带 pend
     assert.equal(detail.status, 200)
     assert.deepEqual(detail.body.decision, { kind: null, alsoWaiting: 0 })
     assert.deepEqual(detail.body.acceptanceStage, { state: 'none' })
+    // 面板标准区直接带检查声明原文。
+    assert.deepEqual(detail.body.criteria[0].claims, [
+      {
+        key: 'lookFor',
+        label: '请你看什么',
+        text: '请用户亲眼确认「能看见」是否成立',
+        missing: false,
+      },
+    ])
     // 这两样是旧的第二份推导，删掉之后不该再从线上回魂。
     assert.equal(detail.body.pending, undefined)
     assert.equal(detail.body.final, undefined)
@@ -549,6 +558,50 @@ test('维护动作同样只接受同源请求', async () => {
 
   assert.equal(status, 403)
   assert.deepEqual(calls, [])
+})
+
+test('单独批准的回执摊开这次收下的新声明', async () => {
+  const { api } = fakeState({
+    approveCriteria: {
+      ok: true,
+      ids: ['AC-1', 'AC-2'],
+      approved: [
+        {
+          id: 'AC-1',
+          text: '能登录',
+          check: {
+            kind: 'command',
+            command: 'node test',
+            expectExit: 0,
+            allowEmptyOutput: true,
+            proves: 'node test 退出码为 0',
+            notProves: '没验证界面交互',
+          },
+        },
+        {
+          id: 'AC-2',
+          text: '界面顺眼',
+          check: { kind: 'judgement', lookFor: '打开面板亲眼看排版' },
+        },
+      ],
+    },
+  })
+
+  const result = await gate(api, {
+    body: {
+      workspace: WORKSPACE,
+      name: 'demo',
+      gate: 'approveCriteria',
+      ids: ['AC-1', 'AC-2'],
+    },
+  })
+
+  assert.equal(result.status, 200)
+  assert.match(result.body.text, /已批准这几条的核对方法：AC-1、AC-2/)
+  assert.match(result.body.text, /证明了什么：node test 退出码为 0/)
+  assert.match(result.body.text, /没证明什么：没验证界面交互/)
+  assert.match(result.body.text, /请你看什么：打开面板亲眼看排版/)
+  assert.match(result.body.text, /只批准了这几条/)
 })
 
 // ── 自检（doctor）只读路由 ──────────────────────────────

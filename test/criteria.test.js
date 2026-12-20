@@ -14,10 +14,17 @@ import {
  * 以前这件事散在五个动作里靠记性；现在能直接喂数据测。
  */
 
-const check = (command) => ({ kind: 'command', command, expectExit: 0, allowEmptyOutput: true })
+const check = (command) => ({
+  kind: 'command',
+  command,
+  expectExit: 0,
+  allowEmptyOutput: true,
+  proves: `命令 ${command} 跑完且退出码为 0`,
+  notProves: '没有覆盖这条命令之外的其它行为',
+})
 const ACCEPTANCE = [
   { id: 'AC-1', text: '甲', check: check('a') },
-  { id: 'AC-2', text: '乙', check: { kind: 'judgement' } },
+  { id: 'AC-2', text: '乙', check: { kind: 'judgement', lookFor: '用户亲眼确认乙' } },
 ]
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -115,4 +122,46 @@ test('契约文件被动过：只报那些路径；没有契约文件就什么�
 
   assert.deepEqual(brokenContractPaths(project, (path) => files[path]), ['b.js'])
   assert.deepEqual(brokenContractPaths({ contract: [] }, () => null), [])
+})
+
+test('批准：缺声明的旧检查被点名拒绝，不写任何指纹', () => {
+  const applied = approvalPatch({
+    project: { acceptanceIds: [], contract: [] },
+    acceptance: [
+      { id: 'AC-1', text: '甲', check: { kind: 'command', command: 'a', expectExit: 0, allowEmptyOutput: true } },
+      { id: 'AC-2', text: '乙', check: { kind: 'judgement' } },
+    ],
+    at: AT,
+  })
+
+  assert.equal(applied.patch, undefined)
+  assert.match(applied.problem, /AC-1/)
+  assert.match(applied.problem, /证明了什么/)
+  assert.match(applied.problem, /没证明什么/)
+  assert.match(applied.problem, /AC-2/)
+  assert.match(applied.problem, /请你看什么/)
+})
+
+test('单独批准检查：缺声明的旧检查不写入批准；改了声明则指纹与批准时间一起更新', () => {
+  const missing = refreshCheckApprovals({
+    project: {
+      acceptance: [{ id: 'AC-1', text: '甲', check: { kind: 'judgement' } }],
+      checkApprovals: [{ id: 'AC-1', hash: 'old', at: '2026-01-01T00:00:00.000Z', chg: '' }],
+    },
+    ids: ['AC-1'],
+    at: AT,
+  })
+  assert.equal(missing.patch, undefined)
+  assert.match(missing.problem, /AC-1/)
+  assert.match(missing.problem, /请你看什么/)
+
+  const project = {
+    acceptance: [{ id: 'AC-1', text: '甲', check: { kind: 'judgement', lookFor: '看新声明' } }],
+    checkApprovals: [{ id: 'AC-1', hash: 'old', at: '2026-01-01T00:00:00.000Z', chg: '' }],
+  }
+  const refreshed = refreshCheckApprovals({ project, ids: ['AC-1'], at: AT })
+  assert.ok(refreshed.patch, refreshed.problem)
+  assert.equal(refreshed.patch.checkApprovals[0].at, AT)
+  assert.equal(refreshed.patch.checkApprovals[0].chg, AT)
+  assert.notEqual(refreshed.patch.checkApprovals[0].hash, 'old')
 })

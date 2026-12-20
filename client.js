@@ -543,6 +543,24 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * 检查声明的排版：每条一行「证明了什么：…」，旧检查的缺声明标记照原样画。
+     * 面板标准区、计划批准卡与单独批准确认共用这一份，不各写一套说法。
+     */
+    function claimNodes(claims, style) {
+      return (claims || []).map(function (claim) {
+        return h(
+          'div',
+          {
+            key: claim.key || claim.label,
+            className: claim.missing ? 'pp-meta pp-warn' : 'pp-meta',
+            style: style || undefined,
+          },
+          claim.label + '：' + claim.text,
+        )
+      })
+    }
+
     /** 子对话三段审查的轴：与 lib/records.js 的 REVIEW_AXES 同一份顺序。 */
     const REVIEW_AXES = [
       { key: 'architecture', label: '架构' },
@@ -648,7 +666,7 @@ window.__ModuleLoader__.load({
         label: '只批准某条的核对方法',
         needsIds: true,
         confirm:
-          '「核对方法」是一条「怎样算做完」具体怎么验：跑什么命令、看哪个文件、还是你亲眼看。只改了核对方法、说法没变时，勾上那几条批准就行，整份计划不用重批。',
+          '「核对方法」是一条「怎样算做完」具体怎么验：跑什么命令、看哪个文件、还是你亲眼看。只改了核对方法、说法没变时，勾上那几条批准就行，整份计划不用重批。每条要批准的声明也会列在下面，批准 = 连它一起收下。',
         confirmLabel: '确定批准勾选的',
       },
       {
@@ -698,8 +716,12 @@ window.__ModuleLoader__.load({
       const busy = view.busy === true
       const result = view.result || null
       const texts = {}
+      const claimsById = {}
       ;((view.detail && view.detail.criteria) || []).forEach(function (item) {
-        if (item && item.id) texts[item.id] = item.text || ''
+        if (item && item.id) {
+          texts[item.id] = item.text || ''
+          claimsById[item.id] = item.claims || []
+        }
       })
 
       const disabled =
@@ -723,16 +745,22 @@ window.__ModuleLoader__.load({
                     h('p', { className: 'pp-meta' }, '勾选要批准的编号（可以多选）：'),
                     pending.map(function (id) {
                       return h(
-                        'label',
+                        'div',
                         { key: id, className: 'pp-check' },
-                        h('input', {
-                          type: 'checkbox',
-                          checked: picked.indexOf(id) >= 0,
-                          onChange: function () {
-                            view.onToggle(id)
-                          },
-                        }),
-                        id + (texts[id] ? '　' + texts[id] : ''),
+                        h(
+                          'label',
+                          null,
+                          h('input', {
+                            type: 'checkbox',
+                            checked: picked.indexOf(id) >= 0,
+                            onChange: function () {
+                              view.onToggle(id)
+                            },
+                          }),
+                          id + (texts[id] ? '　' + texts[id] : ''),
+                        ),
+                        // 单独批准前先摊开准备批准的新声明：不是盲批一个编号。
+                        claimNodes(claimsById[id], { marginLeft: 22 }),
                       )
                     }),
                   ),
@@ -1071,7 +1099,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'pp-meta', style: { marginBottom: 8 } },
-          '你们说好的条件，一条一条列在下面（插件里管它叫「验收标准」）。',
+          '你们说好的条件，一条一条列在下面（插件里管它叫「验收标准」）。每条检查下面的「证明了什么 / 没证明什么 / 请你看什么」是它的检查声明，由你随检查一起批准。',
         ),
         h(
           'div',
@@ -1092,6 +1120,7 @@ window.__ModuleLoader__.load({
               { className: 'pp-meta', style: { marginTop: 4 } },
               '怎么核对：' + item.check + ' · 由哪块活来保证：' + covering,
             ),
+            claimNodes(item.claims, { marginTop: 2 }),
             item.pendingApproval
               ? h('div', { className: 'pp-problem' }, '这条的核对方法刚改过，还没批准：现在活交不出去，也验不了。在下面「更多操作」里点「只批准某条的核对方法」批一下就行。')
               : null,
@@ -1244,7 +1273,7 @@ window.__ModuleLoader__.load({
       if (decision.kind === 'approve-plan') {
         return (
           '这份计划把活分成 ' + decision.partsCount + ' 块，一共要满足 ' + decision.criteriaCount +
-          ' 条「怎样算做完」。点头之后就开始把活交给子对话去做；打回要写理由。'
+          ' 条「怎样算做完」。每条检查及其声明列在下面，同意计划 = 同意每条检查及其声明。点头之后就开始把活交给子对话去做；打回要写理由。'
         )
       }
       if (decision.kind === 'unblock') {
@@ -1327,6 +1356,8 @@ window.__ModuleLoader__.load({
         alsoWaiting: typeof decision.alsoWaiting === 'number' ? decision.alsoWaiting : 0,
         evidence: decision.evidence || [],
         candidates: candidates,
+        // 计划批准卡要摊开的材料：每条检查连同声明原文（宿主已在裁决里算好）。
+        criteria: decision.criteria || [],
         // 多块活同时等确认：一块一张卡，各自带着自己的 partId 提交。
         cards: decision.kind === 'confirm-part' && many ? confirmCards(decision) : null,
         yesLabel: copy.yesLabel,
@@ -1503,6 +1534,24 @@ window.__ModuleLoader__.load({
         h('p', { className: 'pp-text' }, spec.text),
         spec.alsoWaiting > 0
           ? h('p', { className: 'pp-quiet' }, '另有 ' + spec.alsoWaiting + ' 件在等你')
+          : null,
+        spec.kind === 'approve-plan' && spec.criteria.length > 0
+          ? h(
+              'div',
+              { className: 'pp-plan-material' },
+              spec.criteria.map(function (item) {
+                return h(
+                  'div',
+                  { key: item.id, className: 'pp-material-card' },
+                  h(
+                    'div',
+                    { className: 'pp-meta' },
+                    item.id + '　' + item.text + '　｜　怎么核对：' + item.check,
+                  ),
+                  claimNodes(item.claims, { marginLeft: 12 }),
+                )
+              }),
+            )
           : null,
         evidenceLines(spec.evidence),
         needsReason

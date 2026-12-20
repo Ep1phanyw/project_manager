@@ -15,7 +15,15 @@ const DONE = {
 function criterion(text, command, extra = {}) {
   return {
     text,
-    check: { kind: 'command', command, expectExit: 0, allowEmptyOutput: true, ...extra },
+    check: {
+      kind: 'command',
+      command,
+      expectExit: 0,
+      allowEmptyOutput: true,
+      proves: `命令 ${command} 跑完且退出码为 0`,
+      notProves: '没有覆盖这条命令之外的其它行为',
+      ...extra,
+    },
   }
 }
 
@@ -29,6 +37,8 @@ function acceptanceFile(checks) {
       `- 检查：命令 ${command}`,
       '- 期望退出码：0',
       '- 允许空输出：是',
+      `- 证明了什么：命令 ${command} 跑完且退出码为 0`,
+      '- 没证明什么：没有覆盖这条命令之外的其它行为',
       '',
     ]),
   ].join('\n')
@@ -185,4 +195,138 @@ test('改标准的文字仍然走整份计划重批', () => {
   const approved = state.approveCriteria({ by: 'user' })
   assert.equal(approved.ok, false)
   assert.match(approved.problem, /验收标准/)
+})
+
+// ── 声明也是检查定义的一部分 ─────────────────────────────────
+
+test('只改声明：该条待批准，其他检查的批准时间与状态保持；单独批准带回新声明', async () => {
+  const { store, state } = scenario()
+  const before = state.status().project.checkApprovals
+
+  store.write('demo', {
+    acceptance: acceptanceFile([
+      ['AC-1', '甲', 'check-a2'],
+      ['AC-2', '乙', 'check-b'],
+    ]).replace(
+      '- 证明了什么：命令 check-a2 跑完且退出码为 0',
+      '- 证明了什么：命令 check-a2 跑完，退出码为 0 且输出里出现 ok',
+    ),
+  })
+
+  const { project } = state.status('demo')
+  assert.deepEqual(project.pendingCriteria, ['AC-1'])
+  assert.deepEqual(
+    project.checkApprovals.find((entry) => entry.id === 'AC-2'),
+    before.find((entry) => entry.id === 'AC-2'),
+    '没改的那条指纹与批准时间原样保留',
+  )
+
+  // 覆盖 AC-1 的 P1 被挡住，只覆盖 AC-2 的 P2 照常能派。
+  const dispatched = await state.dispatchAll()
+  assert.equal(dispatched.ok, true, dispatched.problem)
+  assert.deepEqual(dispatched.parts, ['P2'])
+
+  const approvedAgain = state.approveCriteria({ by: 'user', ids: ['AC-1'] })
+  assert.equal(approvedAgain.ok, true, approvedAgain.problem)
+  assert.deepEqual(approvedAgain.ids, ['AC-1'])
+  assert.equal(
+    approvedAgain.approved[0].check.proves,
+    '命令 check-a2 跑完，退出码为 0 且输出里出现 ok',
+    '批准回执要带回这次收下的新声明原文',
+  )
+
+  const after = state.status('demo').project
+  assert.deepEqual(after.pendingCriteria, [])
+  assert.notEqual(
+    after.checkApprovals.find((entry) => entry.id === 'AC-1').hash,
+    before.find((entry) => entry.id === 'AC-1').hash,
+    '重新批准后钉下含新声明的检查指纹',
+  )
+  assert.deepEqual(
+    after.checkApprovals.find((entry) => entry.id === 'AC-2'),
+    before.find((entry) => entry.id === 'AC-2'),
+  )
+})
+
+test('只改声明也挡住验收：没重新批准的检查不能参与判定', async () => {
+  const { store, state } = scenario()
+  await state.dispatchNext() // P1 做完了，覆盖 AC-1
+
+  store.write('demo', {
+    acceptance: acceptanceFile([
+      ['AC-1', '甲', 'check-a2'],
+      ['AC-2', '乙', 'check-b'],
+    ]).replace(
+      '- 没证明什么：没有覆盖这条命令之外的其它行为',
+      '- 没证明什么：没有覆盖这条命令之外的其它行为，也没验证界面',
+    ),
+  })
+
+  const verify = state.verifyPart({ part: 'P1' })
+  assert.equal(verify.ok, false)
+  assert.match(verify.problem, /还没批准/)
+  assert.match(verify.problem, /AC-1/)
+})
+
+test('只改声明并重批后：按旧声明验收通过的部分变成需重验，可以重新派分', async () => {
+  const { store, state } = scenario()
+  await state.dispatchNext() // P1 做完，覆盖 AC-1
+  assert.equal(state.verifyPart({ part: 'P1' }).ok, true)
+  assert.equal(state.status('demo').project.verified.has('P1'), true)
+
+  store.write('demo', {
+    acceptance: acceptanceFile([
+      ['AC-1', '甲', 'check-a2'],
+      ['AC-2', '乙', 'check-b'],
+    ]).replace(
+      '- 证明了什么：命令 check-a2 跑完且退出码为 0',
+      '- 证明了什么：命令 check-a2 跑完，退出码为 0 且输出里出现 ok',
+    ),
+  })
+  assert.equal(state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+
+  const { project } = state.status('demo')
+  assert.equal(project.partStatus.P1, 'needs-reverify')
+  assert.equal(project.verified.has('P1'), false)
+
+  const next = state.nextPart()
+  assert.equal(next.ok, true)
+  assert.equal(next.part.id, 'P1')
+})
+
+test('只改判断型的「请你看什么」同样使该条待批准，单独批准带回新声明', () => {
+  const { store, state } = approved({
+    acceptance: [
+      criterion('甲', 'check-a'),
+      { text: '界面顺眼', check: { kind: 'judgement', lookFor: '看排版是否清楚' } },
+    ],
+    parts: [{ title: '做', files: ['a.js'], evidence: 'test', covers: ['AC-1', 'AC-2'] }],
+  })
+
+  const markdown = `${acceptanceFile([['AC-1', '甲', 'check-a']])}\n## [AC-2] 界面顺眼\n\n- 检查：判断型\n- 请你看什么：看排版是否清楚、重点是否突出\n`
+  store.write('demo', { acceptance: markdown })
+
+  assert.deepEqual(state.status('demo').project.pendingCriteria, ['AC-2'])
+  const approvedAgain = state.approveCriteria({ by: 'user', ids: ['AC-2'] })
+  assert.equal(approvedAgain.ok, true, approvedAgain.problem)
+  assert.equal(approvedAgain.approved[0].check.lookFor, '看排版是否清楚、重点是否突出')
+  assert.deepEqual(state.status('demo').project.pendingCriteria, [])
+})
+
+test('单独批准拒绝为缺声明的检查写入批准，并点名要补哪一项', () => {
+  const { store, state } = scenario()
+
+  store.write('demo', {
+    acceptance:
+      '# 验收标准\n\n## [AC-1] 甲\n\n- 检查：命令 check-a2\n- 期望退出码：0\n- 允许空输出：是\n\n## [AC-2] 乙\n\n- 检查：命令 check-b\n- 期望退出码：0\n- 允许空输出：是\n',
+  })
+  assert.equal(state.reopenCriteria({ by: 'user' }).ok, true)
+  const before = store.read('demo').project
+
+  const refused = state.approveCriteria({ by: 'user' })
+  assert.equal(refused.ok, false)
+  assert.match(refused.problem, /AC-1/)
+  assert.match(refused.problem, /证明了什么/)
+  assert.match(refused.problem, /没证明什么/)
+  assert.equal(store.read('demo').project, before, '拒绝时一个字都不改')
 })

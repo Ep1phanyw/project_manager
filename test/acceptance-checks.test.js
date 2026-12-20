@@ -2,8 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
+import { formatStatus } from '../lib/format.js'
 import { memoryStore } from './memory-store.js'
-import { REVIEW, world } from './world.js'
+import { REVIEW, approved, world } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 
@@ -18,10 +19,28 @@ function machine(store = memoryStore()) {
 
 const COMMAND = {
   text: '测试全绿',
-  check: { kind: 'command', command: 'node --test', expectExit: 0, allowEmptyOutput: true },
+  check: {
+    kind: 'command',
+    command: 'node --test',
+    expectExit: 0,
+    allowEmptyOutput: true,
+    proves: '命令 node --test 跑完且退出码为 0',
+    notProves: '没有证明测试没覆盖到的行为',
+  },
 }
-const ARTIFACT = { text: '产物在', check: { kind: 'artifact', path: 'dist/app.js' } }
-const JUDGED = { text: '界面好看', check: { kind: 'judgement' } }
+const ARTIFACT = {
+  text: '产物在',
+  check: {
+    kind: 'artifact',
+    path: 'dist/app.js',
+    proves: 'dist/app.js 这个产物存在',
+    notProves: '没有证明产物能正常运行',
+  },
+}
+const JUDGED = {
+  text: '界面好看',
+  check: { kind: 'judgement', lookFor: '打开界面亲眼看布局与文案是否顺眼' },
+}
 
 function start(state, acceptance) {
   return state.startProject({ name: 'demo', goal: '把登录做出来', acceptance })
@@ -97,6 +116,8 @@ test('改掉某条标准的检查：这一条待批准，派分被挡，单独�
       '- 检查：命令 npm run lint',
       '- 期望退出码：0',
       '- 允许空输出：是',
+      '- 证明了什么：npm run lint 跑完且退出码为 0',
+      '- 没证明什么：没有覆盖 lint 之外的运行行为',
       '',
     ].join('\n'),
   })
@@ -133,12 +154,15 @@ test('文件里重排标准不改变身份，也不改变指纹', () => {
       '## [AC-2] 界面好看',
       '',
       '- 检查：判断型',
+      '- 请你看什么：打开界面亲眼看布局与文案是否顺眼',
       '',
       '## [AC-1] 测试全绿',
       '',
       '- 检查：命令 node --test',
       '- 期望退出码：0',
-'- 允许空输出：是',
+      '- 允许空输出：是',
+      '- 证明了什么：命令 node --test 跑完且退出码为 0',
+      '- 没证明什么：没有证明测试没覆盖到的行为',
       '',
     ].join('\n'),
   })
@@ -162,7 +186,8 @@ test('删掉的编号不复用：重新出现的同号标准被拒绝，要用�
 
   // 用户删掉 AC-2，重新读入。
   store.write('demo', {
-    acceptance: '# 验收标准\n\n## [AC-1] 测试全绿\n\n- 检查：命令 node --test\n- 期望退出码：0\n- 允许空输出：是\n',
+    acceptance:
+      '# 验收标准\n\n## [AC-1] 测试全绿\n\n- 检查：命令 node --test\n- 期望退出码：0\n- 允许空输出：是\n- 证明了什么：命令 node --test 退出码 0\n- 没证明什么：没有覆盖测试之外的运行行为\n',
   })
   assert.equal(state.reopenCriteria({ by: 'user' }).ok, true)
 
@@ -175,11 +200,14 @@ test('删掉的编号不复用：重新出现的同号标准被拒绝，要用�
       '',
       '- 检查：命令 node --test',
       '- 期望退出码：0',
-'- 允许空输出：是',
+      '- 允许空输出：是',
+      '- 证明了什么：命令 node --test 退出码 0',
+      '- 没证明什么：没有覆盖测试之外的运行行为',
       '',
       '## [AC-2] 另一条完全不同的标准',
       '',
       '- 检查：判断型',
+      '- 请你看什么：用户亲眼确认另一条标准',
       '',
     ].join('\n'),
   })
@@ -203,11 +231,14 @@ test('用更大的新编号加标准是被允许的', () => {
       '',
       '- 检查：命令 node --test',
       '- 期望退出码：0',
-'- 允许空输出：是',
+      '- 允许空输出：是',
+      '- 证明了什么：命令 node --test 退出码 0',
+      '- 没证明什么：没有覆盖测试之外的运行行为',
       '',
       '## [AC-4] 新加的一条',
       '',
       '- 检查：判断型',
+      '- 请你看什么：用户亲眼确认新加的一条',
       '',
     ].join('\n'),
   })
@@ -243,7 +274,8 @@ test('批准路径同样会给删掉的编号登记退役，之后不能拿它�
 
   // 批准之后用户删掉 AC-2，改完计划再重新批准 —— 这条路径也要登记退役。
   store.write('demo', {
-    acceptance: '# 验收标准\n\n## [AC-1] 测试全绿\n\n- 检查：命令 node --test\n- 期望退出码：0\n- 允许空输出：是\n',
+    acceptance:
+      '# 验收标准\n\n## [AC-1] 测试全绿\n\n- 检查：命令 node --test\n- 期望退出码：0\n- 允许空输出：是\n- 证明了什么：命令 node --test 退出码 0\n- 没证明什么：没有覆盖测试之外的运行行为\n',
   })
   state.submitPlan({ parts: [{ title: '做登录页', files: ['src/login.js'], evidence: 'test', covers: ['AC-1'] }] })
   assert.equal(state.approvePlan({ by: 'user' }).ok, true)
@@ -257,11 +289,14 @@ test('批准路径同样会给删掉的编号登记退役，之后不能拿它�
       '',
       '- 检查：命令 node --test',
       '- 期望退出码：0',
-'- 允许空输出：是',
+      '- 允许空输出：是',
+      '- 证明了什么：命令 node --test 退出码 0',
+      '- 没证明什么：没有覆盖测试之外的运行行为',
       '',
       '## [AC-2] 全新的标准',
       '',
       '- 检查：判断型',
+      '- 请你看什么：用户亲眼确认全新的标准',
       '',
     ].join('\n'),
   })
@@ -269,4 +304,201 @@ test('批准路径同样会给删掉的编号登记退役，之后不能拿它�
   const reopened = state.reopenCriteria({ by: 'user' })
   assert.equal(reopened.ok, false)
   assert.match(reopened.problem, /AC-2/)
+})
+
+// ── 检查声明：立项、批准与状态 ───────────────────────────────
+
+test('新项目：命令 / 产物 / 判断型缺声明、半套、类型不符、换行、超长都被拒绝并点名', () => {
+  const state = machine()
+  const cases = [
+    [
+      { text: '测试全绿', check: { kind: 'command', command: 'node --test', expectExit: 0, allowEmptyOutput: true } },
+      [/测试全绿/, /证明了什么/, /没证明什么/],
+    ],
+    [{ text: '测试全绿', check: { ...COMMAND.check, notProves: undefined } }, [/测试全绿/, /没证明什么/]],
+    [{ text: '测试全绿', check: { ...COMMAND.check, proves: 123 } }, [/测试全绿/, /证明了什么/, /文字/]],
+    [{ text: '测试全绿', check: { ...COMMAND.check, proves: '   ' } }, [/测试全绿/, /证明了什么/, /空/]],
+    [
+      { text: '测试全绿', check: { ...COMMAND.check, proves: '第一行\n第二行' } },
+      [/测试全绿/, /证明了什么/, /换行/],
+    ],
+    [
+      { text: '测试全绿', check: { ...COMMAND.check, notProves: '字'.repeat(301) } },
+      [/测试全绿/, /没证明什么/, /300/],
+    ],
+    [{ text: '产物在', check: { kind: 'artifact', path: 'dist/app.js' } }, [/产物在/, /证明了什么/, /没证明什么/]],
+    [{ text: '界面好看', check: { kind: 'judgement' } }, [/界面好看/, /请你看什么/]],
+    [
+      { text: '界面好看', check: { kind: 'judgement', lookFor: '看', proves: '多写' } },
+      [/界面好看/, /证明了什么/],
+    ],
+    [{ text: '测试全绿', check: { ...COMMAND.check, lookFor: '多写' } }, [/测试全绿/, /请你看什么/]],
+  ]
+
+  for (const [item, patterns] of cases) {
+    const result = start(state, [item])
+    assert.equal(result.ok, false, JSON.stringify(item))
+    for (const pattern of patterns) assert.match(result.problem, pattern)
+  }
+  assert.equal(state.status('demo').ok, false, '被拒时没有落盘')
+})
+
+test('声明原样写进验收标准文档并读得回来：命令 / 产物两项，判断型只有请你看什么', () => {
+  const store = memoryStore()
+  const state = machine(store)
+  assert.equal(start(state, [COMMAND, ARTIFACT, JUDGED]).ok, true)
+
+  const { project } = state.status('demo')
+  assert.equal(project.acceptance[0].check.proves, COMMAND.check.proves)
+  assert.equal(project.acceptance[0].check.notProves, COMMAND.check.notProves)
+  assert.equal(project.acceptance[1].check.proves, ARTIFACT.check.proves)
+  assert.equal(project.acceptance[2].check.lookFor, JUDGED.check.lookFor)
+  assert.equal(project.acceptance[2].check.proves, undefined)
+
+  const written = store.read('demo').acceptance
+  assert.match(written, /- 证明了什么：命令 node --test 跑完且退出码为 0/)
+  assert.match(written, /- 没证明什么：没有证明测试没覆盖到的行为/)
+  assert.match(written, /- 请你看什么：打开界面亲眼看布局与文案是否顺眼/)
+})
+
+test('改声明与改命令同效：该条待批准并挡住派分与验收，其余检查的批准不变', async () => {
+  const { store, state } = approved({
+    acceptance: [COMMAND, JUDGED],
+    parts: [{ title: '做全套', files: ['a.js'], evidence: 'test', covers: ['AC-1', 'AC-2'] }],
+  })
+  const before = state.status('demo').project
+  const otherBefore = before.checkApprovals.find((entry) => entry.id === 'AC-2')
+
+  // 只改 AC-1 的「证明了什么」：标准正文、命令、退出码都没动。
+  store.write('demo', {
+    acceptance: store.read('demo').acceptance.replace(
+      '- 证明了什么：命令 node --test 跑完且退出码为 0',
+      '- 证明了什么：命令 node --test 跑完，退出码 0，且输出里有通过字样',
+    ),
+  })
+
+  const changed = state.status('demo').project
+  assert.deepEqual(changed.pendingCriteria, ['AC-1'])
+  assert.deepEqual(changed.checkApprovals.find((entry) => entry.id === 'AC-2'), otherBefore)
+
+  // 派分被挡：覆盖 AC-1 的部分不能开工。
+  const blocked = await state.dispatchAll()
+  assert.equal(blocked.ok, false)
+  const next = state.nextPart()
+  assert.equal(next.ok, false)
+  assert.match(next.problem, /还没批准/)
+  assert.match(next.problem, /AC-1/)
+
+  // 单独批准要能带回新声明，批准后其余检查的批准时间与指纹保持不动。
+  const approvedAgain = state.approveCriteria({ by: 'user', ids: ['AC-1'] })
+  assert.equal(approvedAgain.ok, true)
+  assert.deepEqual(approvedAgain.ids, ['AC-1'])
+  assert.equal(
+    approvedAgain.approved[0].check.proves,
+    '命令 node --test 跑完，退出码 0，且输出里有通过字样',
+  )
+  const after = state.status('demo').project
+  assert.deepEqual(after.pendingCriteria, [])
+  assert.notEqual(
+    after.checkApprovals.find((entry) => entry.id === 'AC-1').hash,
+    before.checkApprovals.find((entry) => entry.id === 'AC-1').hash,
+    '重新批准后钉下的是含新声明的检查指纹',
+  )
+  assert.deepEqual(after.checkApprovals.find((entry) => entry.id === 'AC-2'), otherBefore)
+
+  // 验收同样受影响：派分回来后改声明，验收被挡。
+  assert.equal((await state.dispatchAll()).ok, true)
+  store.write('demo', {
+    acceptance: store.read('demo').acceptance.replace(
+      '- 没证明什么：没有证明测试没覆盖到的行为',
+      '- 没证明什么：没有证明测试没覆盖到的行为，也没验证浏览器',
+    ),
+  })
+  const verifyBlocked = state.verifyPart({ part: 'P1' })
+  assert.equal(verifyBlocked.ok, false)
+  assert.match(verifyBlocked.problem, /还没批准/)
+})
+
+test('计划批准要求每条检查都有声明：缺声明的旧检查被点名拒绝，不写批准', () => {
+  const store = memoryStore()
+  const state = machine(store)
+  assert.equal(start(state, [COMMAND, JUDGED]).ok, true)
+  state.submitPlan({
+    parts: [{ title: '做全套', files: ['a.js'], evidence: 'test', covers: ['AC-1', 'AC-2'] }],
+  })
+  // 用户手改成没有声明的旧检查，并用 criteria 重读（此时内容指纹对得上、计划待批准）。
+  store.write('demo', {
+    acceptance:
+      '# 验收标准\n\n## [AC-1] 测试全绿\n\n- 检查：命令 node --test\n- 期望退出码：0\n- 允许空输出：是\n\n## [AC-2] 界面好看\n\n- 检查：判断型\n',
+  })
+  assert.equal(state.reopenCriteria({ by: 'user' }).ok, true)
+
+  const result = state.approvePlan({ by: 'user' })
+  assert.equal(result.ok, false)
+  assert.match(result.problem, /AC-1/)
+  assert.match(result.problem, /证明了什么/)
+  assert.match(result.problem, /没证明什么/)
+  assert.match(result.problem, /AC-2/)
+  assert.match(result.problem, /请你看什么/)
+
+  const { project } = state.status('demo')
+  assert.equal(project.phase, 'awaiting-approval')
+  assert.equal(project.approvals.filter((record) => record.kind === 'approved').length, 0)
+  assert.deepEqual(project.missingClaims, ['AC-1', 'AC-2'])
+})
+
+test('单独批准拒绝为缺声明的检查写入批准，且拒绝不改变状态', () => {
+  const store = memoryStore()
+  const state = machine(store)
+  assert.equal(start(state, [JUDGED]).ok, true)
+  state.submitPlan({ parts: [{ title: '做', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+
+  store.write('demo', {
+    acceptance: '# 验收标准\n\n## [AC-1] 界面好看\n\n- 检查：判断型\n',
+  })
+  assert.equal(state.reopenCriteria({ by: 'user' }).ok, true)
+  const before = store.read('demo').project
+
+  const refused = state.approveCriteria({ by: 'user' })
+  assert.equal(refused.ok, false)
+  assert.match(refused.problem, /AC-1/)
+  assert.match(refused.problem, /请你看什么/)
+  assert.equal(store.read('demo').project, before, '拒绝时一字不写')
+  assert.deepEqual(state.status('demo').project.pendingCriteria, ['AC-1'])
+})
+
+test('状态显示每条检查与声明原文；旧检查显式标成未声明，不冒充已有声明', () => {
+  const store = memoryStore()
+  const state = machine(store)
+  assert.equal(start(state, [COMMAND, JUDGED]).ok, true)
+  state.submitPlan({
+    parts: [{ title: '做全套', files: ['a.js'], evidence: 'test', covers: ['AC-1', 'AC-2'] }],
+  })
+
+  const text = formatStatus(state.status('demo').project)
+  assert.match(text, /检查：命令 node --test/)
+  assert.match(text, /证明了什么：命令 node --test 跑完且退出码为 0/)
+  assert.match(text, /没证明什么：没有证明测试没覆盖到的行为/)
+  assert.match(text, /请你看什么：打开界面亲眼看布局与文案是否顺眼/)
+  assert.match(text, /同意计划 = 同意每条检查及其声明/)
+
+  // 旧格式 2 文件：一条声明都没写，仍然读得出来，但要标「旧检查」。
+  const oldStore = memoryStore()
+  oldStore.write('demo', {
+    project:
+      '# demo\n\n阶段：executing\n\n格式：2\n\n## 目标\n\n做点事\n\n## 审批\n\n- 2026-11-23T05:00:00.000Z 批准\n',
+    acceptance:
+      '# 验收标准\n\n## [AC-1] 能看见\n\n- 检查：命令 check\n- 期望退出码：0\n- 允许空输出：是\n\n## [AC-2] 界面好看\n\n- 检查：判断型\n',
+    plan: '# 计划\n\n## [P1] 甲\n\n- 依赖：无\n- 证据：test\n- 覆盖：AC-1\n- 文件：a.js\n\n## [P2] 乙\n\n- 依赖：无\n- 证据：test\n- 覆盖：AC-2\n- 文件：b.js\n',
+    parts: '# 部分记录\n',
+  })
+  const loaded = machine(oldStore).status('demo')
+  assert.equal(loaded.ok, true)
+  assert.deepEqual(loaded.project.missingClaims, ['AC-1', 'AC-2'])
+  const oldText = formatStatus(loaded.project)
+  assert.match(oldText, /证明了什么：未声明证明范围（旧检查）/)
+  assert.match(oldText, /没证明什么：未声明证明范围（旧检查）/)
+  assert.match(oldText, /请你看什么：未写明请你看什么（旧检查）/)
+  assert.match(oldText, /缺检查声明：AC-1、AC-2/)
 })

@@ -49,7 +49,14 @@ export const REPORTS = {
 export const ACCEPTANCE = [
   {
     text: '能看见',
-    check: { kind: 'command', command: 'check', expectExit: 0, allowEmptyOutput: true },
+    check: {
+      kind: 'command',
+      command: 'check',
+      expectExit: 0,
+      allowEmptyOutput: true,
+      proves: '命令 check 的退出码是 0（本次假执行器固定通过）',
+      notProves: '没有覆盖命令 check 之外的其它行为',
+    },
   },
 ]
 

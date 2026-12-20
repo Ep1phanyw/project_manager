@@ -39,6 +39,20 @@ test('详情把头部、标准、部分与审批翻成面板要的形状', () =>
       id: 'AC-1',
       text: '能登录',
       check: '命令 check',
+      claims: [
+        {
+          key: 'proves',
+          label: '证明了什么',
+          text: '命令 check 的退出码是 0（本次假执行器固定通过）',
+          missing: false,
+        },
+        {
+          key: 'notProves',
+          label: '没证明什么',
+          text: '没有覆盖命令 check 之外的其它行为',
+          missing: false,
+        },
+      ],
       covering: ['P1'],
       pendingApproval: false,
     },
@@ -238,4 +252,74 @@ test('没有审查（老记录）时给三轴空数组，而不是 undefined', (
   })
 
   assert.deepEqual(detail.parts[0].review, { architecture: [], standards: [], spec: [] })
+})
+
+// ── 检查声明进入面板：标准区与计划批准卡 ─────────────────────
+
+test('面板标准区带声明原文；待批准计划卡摊开每条检查与声明', () => {
+  const store = memoryStore()
+  const state = createProjectState({
+    store,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+  })
+  state.startProject({
+    name: 'demo',
+    goal: '把登录流程做出来',
+    acceptance: [checked(['能登录'])[0], judged(['界面顺眼'])[0]],
+  })
+  state.submitPlan({
+    parts: [{ title: '做', files: ['a.js'], evidence: 'test', covers: ['AC-1', 'AC-2'] }],
+  })
+
+  const { project } = state.status()
+  const detail = projectDetail(project)
+
+  assert.deepEqual(
+    detail.criteria.map((item) => [item.id, item.claims.map((claim) => claim.label)]),
+    [
+      ['AC-1', ['证明了什么', '没证明什么']],
+      ['AC-2', ['请你看什么']],
+    ],
+  )
+  assert.equal(detail.criteria[0].claims[0].text, '命令 check 的退出码是 0（本次假执行器固定通过）')
+  assert.equal(detail.criteria[1].claims[0].text, '请用户亲眼确认「界面顺眼」是否成立')
+
+  assert.equal(detail.decision.kind, 'approve-plan')
+  assert.deepEqual(
+    detail.decision.criteria.map((item) => [item.id, item.claims.map((claim) => claim.text)]),
+    [
+      ['AC-1', ['命令 check 的退出码是 0（本次假执行器固定通过）', '没有覆盖命令 check 之外的其它行为']],
+      ['AC-2', ['请用户亲眼确认「界面顺眼」是否成立']],
+    ],
+  )
+})
+
+test('旧检查缺声明：面板标「旧检查」，不冒充已有声明', () => {
+  const store = memoryStore()
+  store.write('demo', {
+    project:
+      '# demo\n\n阶段：executing\n\n格式：2\n\n## 目标\n\n做点事\n\n## 审批\n\n- 2026-11-23T05:00:00.000Z 批准\n',
+    acceptance:
+      '# 验收标准\n\n## [AC-1] 能看见\n\n- 检查：命令 check\n- 期望退出码：0\n- 允许空输出：是\n\n## [AC-2] 界面好看\n\n- 检查：判断型\n',
+    plan: '# 计划\n\n## [P1] 甲\n\n- 依赖：无\n- 证据：test\n- 覆盖：AC-1\n- 文件：a.js\n\n## [P2] 乙\n\n- 依赖：无\n- 证据：test\n- 覆盖：AC-2\n- 文件：b.js\n',
+    parts: '# 部分记录\n',
+  })
+  const state = createProjectState({
+    store,
+    runCommand: () => ({ code: 0, output: 'ok' }),
+  })
+  const { project } = state.status('demo')
+  const detail = projectDetail(project)
+
+  assert.deepEqual(detail.project.missingClaims, ['AC-1', 'AC-2'])
+  assert.deepEqual(
+    detail.criteria.map((item) => item.claims.map((claim) => [claim.text, claim.missing])),
+    [
+      [
+        ['未声明证明范围（旧检查）', true],
+        ['未声明证明范围（旧检查）', true],
+      ],
+      [['未写明请你看什么（旧检查）', true]],
+    ],
+  )
 })

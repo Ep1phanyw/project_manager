@@ -411,3 +411,25 @@ test('manager_start 的描述要求先问后用：目标与验收标准都用提
   // 只加在 start 上：别的工具描述不扯提问协议，免得噪音。
   assert.doesNotMatch(block.description, /ask_user_question/)
 })
+
+test('新建项目引导教检查声明怎么起草：实际观察到的事实 + 不能覆盖的范围，先给用户看', () => {
+  const brief = newProjectBrief()
+
+  assert.match(brief, /proves/)
+  assert.match(brief, /notProves/)
+  assert.match(brief, /lookFor/)
+  assert.match(brief, /证明了什么/)
+  assert.match(brief, /没证明什么/)
+  assert.match(brief, /请你看什么/)
+  // 从可观察的事实起草，不把验收标准换个说法。
+  assert.match(brief, /实际观察得到的可复核事实/)
+  assert.match(brief, /不把验收标准换个说法/)
+  assert.match(brief, /覆盖不到的行为或范围/)
+  assert.match(brief, /先摊给用户看|先给用户看/)
+  // 插件只做结构校验，不评分也不补写。
+  assert.match(brief, /最多 300 字/)
+  assert.match(brief, /不评好坏/)
+  assert.match(brief, /不替你补写/)
+  // 它只是唤醒，不是向用户发问。
+  assert.doesNotMatch(brief, /？/)
+})

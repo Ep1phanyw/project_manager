@@ -943,3 +943,88 @@ test('插件卸载后命令与工具都不再注册', () => {
   assert.equal(commands.length, 0)
   assert.equal(tools.length, 0)
 })
+
+// ── 检查声明：立项、状态、批准与单条批准的命令 / 工具接线 ─────
+
+test('状态与批准回话摊开检查声明；单独批准列出这次收下的新声明', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const { tools, commands, agent } = await installArmed(workspace.dir)
+    const start = tools.find((tool) => tool.name === 'manager_start')
+    const plan = tools.find((tool) => tool.name === 'manager_plan')
+
+    await start.execute({ name: 'demo', goal: '做点事', acceptance: checked(['一条']) }, { agent })
+
+    const acceptancePath = join(workspace.dir, '.scratch', 'demo', 'acceptance.md')
+    const written = readFileSync(acceptancePath, 'utf8')
+    assert.match(written, /- 证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）/)
+    assert.match(written, /- 没证明什么：没有覆盖命令 check 之外的其它行为/)
+
+    await plan.execute(
+      { parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
+      { agent },
+    )
+
+    // 批准前看状态：检查与声明原文都在，并写明同意计划 = 同意每条检查及其声明。
+    const before = await commands[0].handler({ rawInput: 'status', agent })
+    assert.match(before.text, /证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）/)
+    assert.match(before.text, /没证明什么：没有覆盖命令 check 之外的其它行为/)
+    assert.match(before.text, /同意计划 = 同意每条检查及其声明/)
+
+    // 批准回话同样摊开收下的检查与声明，不只是一句「已批准」。
+    const approved = await commands[0].handler({ rawInput: 'approve', agent })
+    assert.equal(approved.kind, 'success')
+    assert.match(approved.text, /计划已批准/)
+    assert.match(approved.text, /证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）/)
+    assert.match(approved.text, /没证明什么：没有覆盖命令 check 之外的其它行为/)
+    assert.match(approved.text, /同意计划 = 同意每条检查及其声明/)
+
+    // 只改「证明了什么」：状态标成待批准，单独批准的回话列出这次收下的新声明。
+    writeFileSync(
+      acceptancePath,
+      written.replace(
+        '- 证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）',
+        '- 证明了什么：命令 check 的退出码是 0，且输出里有通过字样',
+      ),
+      'utf8',
+    )
+    const changed = await commands[0].handler({ rawInput: 'status', agent })
+    assert.match(changed.text, /这条的核对方法刚改过|待批准|还没批准/)
+
+    const approvedAgain = await commands[0].handler({ rawInput: 'approve-criteria AC-1', agent })
+    assert.equal(approvedAgain.kind, 'success', approvedAgain.text)
+    assert.match(approvedAgain.text, /已批准这些标准的检查：AC-1/)
+    assert.match(approvedAgain.text, /证明了什么：命令 check 的退出码是 0，且输出里有通过字样/)
+    assert.match(approvedAgain.text, /没证明什么：没有覆盖命令 check 之外的其它行为/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('manager_start 工具拒绝缺声明的新项目并点名，不落盘', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const { tools, agent } = await installArmed(workspace.dir)
+    const start = tools.find((tool) => tool.name === 'manager_start')
+
+    await assert.rejects(
+      () =>
+        start.execute(
+          {
+            name: 'demo',
+            goal: '做点事',
+            acceptance: [{ text: '界面好看', check: { kind: 'judgement' } }],
+          },
+          { agent },
+        ),
+      (error) => {
+        assert.match(error.message, /界面好看/)
+        assert.match(error.message, /请你看什么/)
+        return true
+      },
+    )
+    assert.equal(existsSync(join(workspace.dir, '.scratch', 'demo')), false)
+  } finally {
+    workspace.cleanup()
+  }
+})

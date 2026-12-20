@@ -13,7 +13,7 @@ import { registerTools, unarmedText } from '../lib/tool-defs.js'
  */
 
 
-function registered(overrides = {}) {
+function registered({ stateFor = () => ({}), ...overrides } = {}) {
   const list = []
   const ctx = {
     effect: (fn) => fn(),
@@ -21,7 +21,7 @@ function registered(overrides = {}) {
   }
   registerTools({
     ctx,
-    stateFor: () => ({}),
+    stateFor,
     deps: {
       commandName: 'manager',
       evidenceTypes: ['test', 'build'],
@@ -85,6 +85,70 @@ test('验收标准的检查只有三种：命令、产物、判断型', () => {
 
   assert.deepEqual(check.properties.kind.enum, ['command', 'artifact', 'judgement'])
   assert.deepEqual(check.required, ['kind'])
+})
+
+test('manager_start 的检查 schema 写明三项声明，描述教起草也教先给用户看', () => {
+  const start = registered().find((item) => item.name === 'manager_start')
+  const check = start.parameters.properties.acceptance.items.properties.check
+
+  for (const [key, label] of [
+    ['proves', '证明了什么'],
+    ['notProves', '没证明什么'],
+    ['lookFor', '请你看什么'],
+  ]) {
+    assert.equal(check.properties[key].type, 'string', `检查 schema 要有 ${key}`)
+    assert.match(check.properties[key].description, new RegExp(label), `${key} 要说清中文名`)
+  }
+  assert.match(check.properties.proves.description, /可复核|观察到的事实|实际能观察/)
+  assert.match(check.properties.notProves.description, /覆盖不到|没证明/)
+  assert.match(check.properties.lookFor.description, /判断|亲眼看|看什么/)
+
+  // 描述与示例教「从实际事实起草 + 不能覆盖的范围」，并提示先摊给用户看。
+  assert.match(start.description, /证明了什么/)
+  assert.match(start.description, /没证明什么/)
+  assert.match(start.description, /请你看什么/)
+  assert.match(start.description, /先摊给用户看|先给用户看|给用户看/)
+  assert.match(start.description, /不评.*语义|不评.*好坏|不评分/)
+  assert.match(start.description, /不会替你补写|不替你补写/)
+  // 仍然保留先问后用的约定。
+  assert.match(start.description, /ask_user_question/)
+})
+
+test('manager_plan 提交后把每条检查与声明摊给主对话，等用户批准', async () => {
+  const state = {
+    submitPlan: () => ({ ok: true, count: 1 }),
+    status: () => ({
+      ok: true,
+      project: {
+        acceptance: [
+          {
+            id: 'AC-1',
+            text: '能登录',
+            check: {
+              kind: 'command',
+              command: 'node test',
+              expectExit: 0,
+              allowEmptyOutput: true,
+              proves: 'node test 退出码为 0',
+              notProves: '没验证浏览器里的界面',
+            },
+          },
+        ],
+      },
+    }),
+  }
+  const plan = registered({ stateFor: () => state }).find((item) => item.name === 'manager_plan')
+
+  const result = await plan.execute(
+    { parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
+    { agent: { id: 'armed-session' } },
+  )
+
+  assert.match(result.text, /计划已记录，共 1 个部分/)
+  assert.match(result.text, /证明了什么：node test 退出码为 0/)
+  assert.match(result.text, /没证明什么：没验证浏览器里的界面/)
+  assert.match(result.text, /同意计划 = 同意每条检查及其声明/)
+  assert.match(result.text, /等用户 \/manager approve/)
 })
 
 test('配置里的证据类型会进 schema，而不是写死四种', () => {

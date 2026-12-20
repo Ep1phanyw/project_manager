@@ -1061,3 +1061,134 @@ test('客户端注册：入口只剩会话头按钮，中央栏页与侧栏入�
     assert.ok(byName[name].spec.id.length > 0)
   }
 })
+
+// ── 检查声明：面板标准区、计划批准卡、单独批准确认 ──────────────
+
+test('怎样算做完：每条检查画出声明原文，旧检查标「旧检查」', () => {
+  const tree = pure.renderCriteria(
+    [
+      {
+        id: 'AC-1',
+        text: '能登录',
+        check: '命令 node test',
+        covering: ['P1'],
+        pendingApproval: false,
+        claims: [
+          { key: 'proves', label: '证明了什么', text: 'node test 退出码为 0', missing: false },
+          { key: 'notProves', label: '没证明什么', text: '没验证界面交互', missing: false },
+        ],
+      },
+      {
+        id: 'AC-2',
+        text: '能退出',
+        check: '判断型',
+        covering: ['P2'],
+        pendingApproval: false,
+        claims: [
+          {
+            key: 'lookFor',
+            label: '请你看什么',
+            text: '未写明请你看什么（旧检查）',
+            missing: true,
+          },
+        ],
+      },
+    ],
+    [],
+  )
+
+  const text = textOf(tree)
+  assert.match(text, /证明了什么：node test 退出码为 0/)
+  assert.match(text, /没证明什么：没验证界面交互/)
+  assert.match(text, /请你看什么：未写明请你看什么（旧检查）/)
+})
+
+test('计划批准卡摊开每条检查与声明原文，写明同意计划 = 同意每条检查及其声明', () => {
+  const detail = {
+    decision: {
+      kind: 'approve-plan',
+      partsCount: 1,
+      criteriaCount: 2,
+      criteria: [
+        {
+          id: 'AC-1',
+          text: '能登录',
+          check: '命令 node test',
+          claims: [
+            { key: 'proves', label: '证明了什么', text: 'node test 退出码为 0', missing: false },
+            { key: 'notProves', label: '没证明什么', text: '没验证浏览器里的界面', missing: false },
+          ],
+        },
+        {
+          id: 'AC-2',
+          text: '能退出',
+          check: '判断型',
+          claims: [
+            { key: 'lookFor', label: '请你看什么', text: '看退出后的页面', missing: false },
+          ],
+        },
+      ],
+      actions: {
+        yes: { action: 'approvePlan' },
+        no: { action: 'rejectPlan', requiresReason: true },
+      },
+    },
+  }
+
+  const spec = pure.gateSpec(detail)
+  assert.equal(spec.criteria.length, 2)
+  assert.match(spec.text, /同意计划 = 同意每条检查及其声明/)
+
+  const gate = {
+    mode: 'idle',
+    reason: '',
+    busy: false,
+    result: null,
+    setMode: noop,
+    setReason: noop,
+    submit: noop,
+  }
+  const text = textOf(pure.renderGate(detail, gate))
+  assert.match(text, /AC-1/)
+  assert.match(text, /证明了什么：node test 退出码为 0/)
+  assert.match(text, /没证明什么：没验证浏览器里的界面/)
+  assert.match(text, /请你看什么：看退出后的页面/)
+  assert.match(text, /同意计划 = 同意每条检查及其声明/)
+  assert.match(text, /同意，开始执行/)
+})
+
+test('单独批准检查：每条待批准项的声明先摊开，再让人点批准', () => {
+  const approve = pure.moreActions().filter((action) => action.action === 'approveCriteria')[0]
+  const detail = {
+    criteria: [
+      {
+        id: 'AC-1',
+        text: '能登录',
+        pendingApproval: true,
+        claims: [
+          { key: 'proves', label: '证明了什么', text: 'node test 退出码为 0', missing: false },
+          { key: 'notProves', label: '没证明什么', text: '没验证界面交互', missing: false },
+        ],
+      },
+    ],
+  }
+
+  const view = pure.moreConfirmView({
+    spec: approve,
+    detail,
+    pending: pure.pendingCriteriaIds(detail),
+    picked: ['AC-1'],
+    reason: '',
+    busy: false,
+    result: null,
+    onToggle: noop,
+    onReason: noop,
+    onConfirm: noop,
+    onCancel: noop,
+  })
+
+  const text = textOf(view)
+  assert.match(text, /AC-1/)
+  assert.match(text, /证明了什么：node test 退出码为 0/)
+  assert.match(text, /没证明什么：没验证界面交互/)
+})
