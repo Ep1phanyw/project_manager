@@ -153,3 +153,90 @@ test('待确认部分作废后：裁决不再等它，派分也能重新派它 �
   assert.equal(next.ok, true, next.problem)
   assert.equal(next.part.id, 'P1')
 })
+
+test('两块活同时待确认、只改一条声明并重批：受影响的作废，另一块照常等确认 —— 裁决 / 派分 / 状态 / 面板说同一件事', async () => {
+  const clock = manualClock()
+  const { store, state } = approved({
+    now: clock.now,
+    acceptance: judged(['甲界面好看', '乙界面好看']),
+    parts: [
+      { title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] },
+      { title: '乙', files: ['b.js'], evidence: 'test', covers: ['AC-2'] },
+    ],
+    preRun: false,
+  })
+  await state.dispatchAll()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+  assert.equal(state.verifyPart({ part: 'P2' }).verdict, 'needs-user-verification')
+  let project = state.status().project
+  assert.deepEqual(project.decision.candidates.map((item) => item.partId), ['P1', 'P2'])
+
+  clock.tick()
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '请用户亲眼确认「甲界面好看」是否成立',
+        '请用户亲眼确认「甲界面好看」且重点突出',
+      ),
+  })
+  assert.equal(state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+
+  project = state.status().project
+  assert.deepEqual(project.stalePending, ['P1'], '只有覆盖改过那条标准的部分作废')
+  assert.equal(project.partStatus.P1, 'needs-reverify')
+  assert.equal(project.partStatus.P2, 'needs-user-verification', '没改到的那块照常等确认')
+  // 裁决不再列作废的 P1；留下的唯一候选是没改到的 P2，带的是 P2 自己的材料。
+  assert.equal(project.decision.kind, 'confirm-part')
+  assert.equal(project.decision.candidates, undefined, '只剩一个候选时仍走旧的扁平形状')
+  assert.equal(project.decision.partId, 'P2')
+  assert.equal(project.decision.checks[0].claims[0].text, '请用户亲眼确认「乙界面好看」是否成立')
+
+  const text = formatStatus(project)
+  assert.match(text, /旧待确认结果已作废：P1/)
+  assert.match(text, /待你确认：\n  P2「乙」/)
+  assert.doesNotMatch(text, /待你确认：\n  P1「甲」/)
+
+  // 面板详情拿的是同一个裁决：P1 标作废，P2 仍可确认。
+  let detail = projectDetail(project)
+  assert.equal(detail.decision.kind, 'confirm-part')
+  assert.equal(detail.decision.partId, 'P2')
+  assert.equal(detail.parts[0].stale, true)
+  assert.equal(detail.parts[1].stale, false)
+  assert.equal(detail.parts[1].status, 'needs-user-verification')
+
+  // 派分被留下的 P2 挡住，而不是不再把 P2 当成在等用户。
+  let next = state.nextPart()
+  assert.equal(next.ok, false)
+  assert.match(next.problem, /部分 P2.*等你确认/)
+
+  // 旧材料仍然不能点头：P1 的确认被拒，状态不动；P2 的确认照常成立。
+  const refused = state.confirmPart({ by: 'user', part: 'P1' })
+  assert.equal(refused.ok, false)
+  assert.match(refused.problem, /旧待确认结果已作废/)
+  assert.equal(state.status().project.partStatus.P2, 'needs-user-verification', '拒绝不改状态')
+  assert.equal(state.confirmPart({ by: 'user', part: 'P2' }).ok, true)
+  project = state.status().project
+  assert.equal(project.verified.has('P2'), true)
+  assert.equal(project.verified.has('P1'), false, '作废的 P1 不能借 P2 的确认绕过重验')
+
+  // 重验 P1：新结果带新声明快照，旧作废状态清掉，再确认才补齐。
+  clock.tick()
+  next = state.nextPart()
+  assert.equal(next.ok, true, next.problem)
+  assert.equal(next.part.id, 'P1')
+  await state.dispatchNext()
+  clock.tick()
+  assert.equal(state.verifyPart({ part: 'P1' }).verdict, 'needs-user-verification')
+  project = state.status().project
+  assert.deepEqual(project.stalePending, [])
+  assert.equal(project.decision.kind, 'confirm-part')
+  assert.equal(project.decision.partId, 'P1')
+  assert.equal(project.decision.checks[0].claims[0].text, '请用户亲眼确认「甲界面好看」且重点突出')
+  detail = projectDetail(project)
+  assert.equal(detail.parts[0].stale, false)
+  assert.equal(state.confirmPart({ by: 'user', part: 'P1' }).ok, true)
+  project = state.status().project
+  assert.equal(project.allPartsVerified, true)
+  assert.equal([...project.verified].sort().join(','), 'P1,P2')
+})
