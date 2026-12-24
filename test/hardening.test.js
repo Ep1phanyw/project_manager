@@ -14,7 +14,15 @@ const DONE = {
 
 const commandCheck = (text, extra = {}) => ({
   text,
-  check: { kind: 'command', command: 'check', expectExit: 0, allowEmptyOutput: true, ...extra },
+  check: {
+    kind: 'command',
+    command: 'check',
+    expectExit: 0,
+    allowEmptyOutput: true,
+    proves: '命令 check 的退出码是 0',
+    notProves: '没有覆盖命令 check 之外的其它行为',
+    ...extra,
+  },
 })
 
 function machine(store, options = {}) {
@@ -45,7 +53,18 @@ test('命令检查既没有输出断言、也没声明允许空输出 → 启动
   const result = state.startProject({
     name: 'demo',
     goal: '做点事',
-    acceptance: [{ text: '一条', check: { kind: 'command', command: 'true', expectExit: 0 } }],
+    acceptance: [
+      {
+        text: '一条',
+        check: {
+          kind: 'command',
+          command: 'true',
+          expectExit: 0,
+          proves: '命令 true 退出码为 0',
+          notProves: '没有覆盖退出码之外的其它行为',
+        },
+      },
+    ],
   })
 
   assert.equal(result.ok, false)

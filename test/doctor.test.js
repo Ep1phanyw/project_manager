@@ -174,31 +174,35 @@ test('报告里逐项列出能力，缺的标出来并给结论', () => {
   assert.match(text, /本环境跑不了项目/)
 })
 
-test('已验证清单包含 0.3.0-rc.1：升级后的自检认得出这个版本', () => {
+test('已验证清单包含 0.3.0-rc.1 与 0.3.0-rc.5：升级后的自检认得出实测过的版本', () => {
   assert.ok(VERIFIED_VERSIONS.includes('0.2.3-alpha.2'), '老版本仍算已验证')
   assert.ok(VERIFIED_VERSIONS.includes('0.3.0-rc.1'), '0.3.0-rc.1 是实测过的版本')
+  assert.ok(VERIFIED_VERSIONS.includes('0.3.0-rc.5'), '0.3.0-rc.5 是 0.9.0 真实补跑过的版本')
+  assert.ok(!VERIFIED_VERSIONS.includes('0.3.0-rc.4'), '0.9.0 没有在 rc.4 上补跑，不能写进清单')
 
-  const text = formatDoctorReport({
-    version: '0.3.0-rc.1',
-    expected: '>=0.2.3-alpha.2 <0.4.0',
-    workspace: 'D:\\demo',
-    projects: [],
-    capabilities: [],
-    config: { snapshot: 'files', evidenceTypes: ['test'] },
-    git: { ok: true, note: 'git version 2.51.0' },
-    skills: {
-      flow: { original: [], alias: [] },
-      standalone: { original: [], alias: [] },
-      byPlugin: [],
-      shadowed: [],
-      unknown: [],
-      unavailable: '',
-    },
-  })
+  for (const version of ['0.3.0-rc.1', '0.3.0-rc.5']) {
+    const text = formatDoctorReport({
+      version,
+      expected: '>=0.2.3-alpha.2 <0.4.0',
+      workspace: 'D:\\demo',
+      projects: [],
+      capabilities: [],
+      config: { snapshot: 'files', evidenceTypes: ['test'] },
+      git: { ok: true, note: 'git version 2.51.0' },
+      skills: {
+        flow: { original: [], alias: [] },
+        standalone: { original: [], alias: [] },
+        byPlugin: [],
+        shadowed: [],
+        unknown: [],
+        unavailable: '',
+      },
+    })
 
-  assert.match(text, /DSH 版本：0\.3\.0-rc\.1/)
-  assert.match(text, /范围判断：在范围内/)
-  assert.match(text, /已验证清单：.*当前版本在清单里/)
+    assert.match(text, new RegExp(`DSH 版本：${version.replace(/\./g, '\\.')}`))
+    assert.match(text, /范围判断：在范围内/)
+    assert.match(text, /已验证清单：.*当前版本在清单里/)
+  }
 })
 
 test('doctor 报告的武装状态一行：未武装说得清，武装后带时间', () => {

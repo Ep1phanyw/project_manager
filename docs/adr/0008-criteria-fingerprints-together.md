@@ -51,3 +51,4 @@
 
 - 写盘只有一个接缝：[ADR-0007](./0007-one-write-seam-read-needs-store.md)。
 - 裁决由状态机判定、展示只适配：[ADR-0005](./0005-decision-owned-by-state-machine.md)。
+- 检查声明进入检查指纹、随批准失效并随证据固定：[ADR-0010](./0010-check-claims-approved-with-the-check-and-fixed-in-evidence.md)。它在检查指纹里加上 `proves` / `notProves` / `lookFor`，并补了整体核对自己的一把批准指纹。

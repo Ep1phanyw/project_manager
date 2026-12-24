@@ -15,7 +15,14 @@ const DONE = {
 function acceptance(count) {
   return Array.from({ length: count }, (_, index) => ({
     text: `第 ${index + 1} 条`,
-    check: { kind: 'command', command: 'check', expectExit: 0, allowEmptyOutput: true },
+    check: {
+      kind: 'command',
+      command: 'check',
+      expectExit: 0,
+      allowEmptyOutput: true,
+      proves: '命令 check 的退出码是 0',
+      notProves: '没有覆盖命令 check 之外的其它行为',
+    },
   }))
 }
 

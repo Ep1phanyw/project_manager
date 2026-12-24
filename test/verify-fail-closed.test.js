@@ -15,7 +15,17 @@ import { REPORTS } from './world.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
 const ACCEPTANCE = [
-  { text: '能看见', check: { kind: 'command', command: 'check', expectExit: 0, allowEmptyOutput: true } },
+  {
+    text: '能看见',
+    check: {
+      kind: 'command',
+      command: 'check',
+      expectExit: 0,
+      allowEmptyOutput: true,
+      proves: '命令 check 的退出码是 0',
+      notProves: '没有覆盖命令 check 之外的其它行为',
+    },
+  },
 ]
 
 test('带 verify 的项目、宿主机没有 runVerify：acceptRun 被拒并说清原因', async () => {
@@ -32,7 +42,13 @@ test('带 verify 的项目、宿主机没有 runVerify：acceptRun 被拒并说�
     name: 'demo',
     goal: '做点事',
     acceptance: ACCEPTANCE,
-    verify: 'node test/run.js',
+    // 整体核对和普通命令检查同形：命令 + 两项声明（这里只验缺执行器时的 fail-closed）。
+    verify: {
+      kind: 'command',
+      command: 'node test/run.js',
+      proves: 'node test/run.js 退出码为 0',
+      notProves: '没有覆盖真实界面交互',
+    },
   })
   assert.equal(started.ok, true, started.problem)
   assert.equal(state.submitPlan({ parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] }).ok, true)

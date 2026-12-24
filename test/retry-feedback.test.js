@@ -13,8 +13,28 @@ const DONE = {
 }
 
 const TWO = [
-  { text: '甲能跑', check: { kind: 'command', command: 'check-a', expectExit: 0, allowEmptyOutput: true } },
-  { text: '乙能跑', check: { kind: 'command', command: 'check-b', expectExit: 0, allowEmptyOutput: true } },
+  {
+    text: '甲能跑',
+    check: {
+      kind: 'command',
+      command: 'check-a',
+      expectExit: 0,
+      allowEmptyOutput: true,
+      proves: '命令 check-a 的退出码是 0',
+      notProves: '没有覆盖命令 check-a 之外的其它行为',
+    },
+  },
+  {
+    text: '乙能跑',
+    check: {
+      kind: 'command',
+      command: 'check-b',
+      expectExit: 0,
+      allowEmptyOutput: true,
+      proves: '命令 check-b 的退出码是 0',
+      notProves: '没有覆盖命令 check-b 之外的其它行为',
+    },
+  },
 ]
 
 /** 哪条命令该失败，由测试随时改 —— 这样两次失败的「集合」可以特意做成不同。 */
@@ -101,8 +121,18 @@ test('没有打回记录时不多出那一段', async () => {
 
 test('打回原话与检查没过的明细并列出现，不互相覆盖', async () => {
   const mixed = [
-    { text: '甲能跑', check: { kind: 'command', command: 'check-a', expectExit: 0, allowEmptyOutput: true } },
-    { text: '风格对', check: { kind: 'judgement' } },
+    {
+      text: '甲能跑',
+      check: {
+        kind: 'command',
+        command: 'check-a',
+        expectExit: 0,
+        allowEmptyOutput: true,
+        proves: '命令 check-a 的退出码是 0',
+        notProves: '没有覆盖命令 check-a 之外的其它行为',
+      },
+    },
+    { text: '风格对', check: { kind: 'judgement', lookFor: '用户亲眼确认风格对' } },
   ]
   const control = { failing: new Set(['check-a']) }
   const prompts = []

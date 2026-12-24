@@ -201,7 +201,10 @@ test('改完验收标准后用 reopenCriteria 重新纳入流程，强制重新�
   state.approvePlan({ by: 'user' })
 
   // 用户手改验收标准：指纹对不上，派分被挡住
-  store.write('demo', { acceptance: '# 验收标准\n\n## [AC-1] 一条改过了\n\n- 检查：判断型\n' })
+  store.write('demo', {
+    acceptance:
+      '# 验收标准\n\n## [AC-1] 一条改过了\n\n- 检查：判断型\n- 请你看什么：用户亲眼确认这一条改过了\n',
+  })
 
   const blocked = stateOn(store).nextPart()
   assert.equal(blocked.ok, false)
