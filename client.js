@@ -7,6 +7,8 @@
  * 样式走组件内注入的 <style> 而不是逐处内联：DSH 宿主对 <button>/<select>
  * 有一套自己的表单控件规则，内联边框会被它盖住（表现为深色硬边），
  * 类名 + !important 才能稳定收口，也才能在 :hover/:focus-visible 上做区分。
+ *
+ * 长说明与 AC / P 卡片正文默认收成三行，各自的下箭头展开 / 收起；标题行与警告常显。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-project-manager-plugin',
@@ -97,6 +99,18 @@ window.__ModuleLoader__.load({
       .pp-name{font-size:14px;font-weight:600}
       .pp-meta{font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
       .pp-text{margin:6px 0 0;font-size:13px;line-height:1.7;white-space:pre-wrap}
+      /* 说明文字默认收成三行，超出时用各自的「展开全文 ▾」展开；验收依据不经过这层。 */
+      .pp-note-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+      .pp-note-toggle{display:inline-flex;align-items:center;gap:4px;margin-top:2px;padding:1px 0;
+        font:inherit;font-size:12px;cursor:pointer;border:none !important;background:transparent !important;
+        color:var(--dsw-alias-brand-primary,#4d6bfe)}
+      .pp-note-toggle:hover{text-decoration:underline}
+      .pp-note-toggle:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#4d6bfe) 55%,transparent);outline-offset:2px;border-radius:4px}
+      .pp-note-caret{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;opacity:.7;transition:transform .15s ease}
+      .pp-note-toggle[aria-expanded="true"] .pp-note-caret{transform:rotate(180deg)}
+      /* AC / P 卡片的正文块：标题行在外，整块内容默认只露三行（首行上边距 + 3 行 × 1.6）。 */
+      .pp-fold-body{max-height:calc(3 * 1.6em + 4px);overflow:hidden;font-size:12px;line-height:1.6}
+      .pp-fold-body.is-open{max-height:none;overflow:visible}
       .pp-problem{margin:4px 0 0;font-size:12px;line-height:1.6;white-space:pre-wrap;
         color:var(--dsw-alias-state-error-primary,#c0392b)}
       .pp-warn{margin:4px 0 0;font-size:12px;line-height:1.6;white-space:pre-wrap;
@@ -568,6 +582,165 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 说明文字的固定视图：折叠时带「展开全文 ▾」，展开时带「收起 ▴」。
+     * 不负责判断要不要折叠 —— 组件量过高度才把 overflowing 传进来；
+     * 这里也把全文留在 DOM 里（屏读器能看到），只是视觉上夹到三行。
+     */
+    function noteView(view) {
+      const open = view.open === true
+      const overflowing = view.overflowing === true
+      const text = view.text == null ? '' : String(view.text)
+      return h(
+        React.Fragment,
+        null,
+        h(
+          'p',
+          {
+            ref: view.textRef || undefined,
+            className: (view.className || 'pp-text') + (open ? '' : ' pp-note-clamp'),
+            style: view.style || undefined,
+          },
+          text,
+        ),
+        overflowing
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'pp-note-toggle',
+                'aria-expanded': open,
+                title: open ? '收起这段说明' : '展开这段说明的全文',
+                onClick: view.onToggle,
+              },
+              open ? '收起' : '展开全文',
+              h('span', { className: 'pp-note-caret', 'aria-hidden': true }),
+            )
+          : null,
+      )
+    }
+
+    /**
+     * 共用的「有没有被夹住」测量：收起时 scrollHeight > clientHeight 才算溢出。
+     * 展开着时先保留上次结论，这样「收起」一直留到人点它，收起后再重新量。
+     */
+    function useFoldOverflow(open, measureKey) {
+      const ref = React.useRef(null)
+      // ResizeObserver 的回调可能在「展开」后的那次布局后才到，旧闭包里的 open 仍是 false；
+      // 用 ref 认当前真实状态，展开期间不重新量，否则会把 overflowing 误改成 false、按钮消失。
+      const openRef = React.useRef(open)
+      openRef.current = open
+      const [overflowing, setOverflowing] = React.useState(false)
+
+      React.useEffect(
+        function () {
+          const node = ref.current
+          if (!node || open) return undefined
+          function measure() {
+            if (openRef.current) return
+            const over = node.scrollHeight > node.clientHeight + 1
+            setOverflowing(function (value) {
+              return value === over ? value : over
+            })
+          }
+          measure()
+          if (typeof ResizeObserver === 'function') {
+            const observer = new ResizeObserver(measure)
+            observer.observe(node)
+            return function () {
+              observer.disconnect()
+            }
+          }
+          if (typeof window.addEventListener === 'function') {
+            window.addEventListener('resize', measure)
+            return function () {
+              window.removeEventListener('resize', measure)
+            }
+          }
+          return undefined
+        },
+        [open, measureKey],
+      )
+
+      return { ref: ref, overflowing: overflowing }
+    }
+
+    /**
+     * 说明性文字（项目目标、区块导语、裁决卡 / 更多操作的说明）的折叠组件。
+     * 只排一段文字，用 line-clamp 夹三行；AC/P 卡片正文走下面的块级组件。
+     */
+    function CollapsibleNote(props) {
+      const text = props.children == null ? '' : String(props.children)
+      const [open, setOpen] = React.useState(false)
+      const measured = useFoldOverflow(open, text)
+
+      return noteView({
+        text: text,
+        textRef: measured.ref,
+        className: props.className,
+        style: props.style,
+        open: open,
+        overflowing: measured.overflowing,
+        onToggle: function () {
+          setOpen(function (value) {
+            return !value
+          })
+        },
+      })
+    }
+
+    /** 块级折叠的固定视图：正文在 pp-fold-body 里，同一个下箭头按钮由调用方决定标题行。 */
+    function blockView(view) {
+      const open = view.open === true
+      const overflowing = view.overflowing === true
+      return h(
+        React.Fragment,
+        null,
+        h(
+          'div',
+          {
+            ref: view.blockRef || undefined,
+            className: 'pp-fold-body' + (open ? ' is-open' : ''),
+          },
+          view.children,
+        ),
+        overflowing
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'pp-note-toggle',
+                'aria-expanded': open,
+                title: open ? '收起这张卡片的内容' : '展开这张卡片的全部内容',
+                onClick: view.onToggle,
+              },
+              open ? '收起' : '展开全文',
+              h('span', { className: 'pp-note-caret', 'aria-hidden': true }),
+            )
+          : null,
+      )
+    }
+
+    /**
+     * AC 正文 / 怎么核对 / 检查声明，或 P 的证据 / 最近检查 / 审查：整块默认只露三行。
+     * 标题行与警告留在调用方折叠体之外，始终看得见。
+     */
+    function CollapsibleBlock(props) {
+      const [open, setOpen] = React.useState(false)
+      const measured = useFoldOverflow(open, props.measureKey)
+      return blockView({
+        children: props.children,
+        blockRef: measured.ref,
+        open: open,
+        overflowing: measured.overflowing,
+        onToggle: function () {
+          setOpen(function (value) {
+            return !value
+          })
+        },
+      })
+    }
+
+    /**
      * 检查结果 + 当时声明快照：部分卡片、确认卡与收尾卡共用这一份。
      *
      * 宿主已经把「通过 / 不通过 / 待确认」与相应说法算好（checkResultView）：
@@ -773,7 +946,7 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'pp-confirm' },
-        h('p', { className: 'pp-text' }, spec.confirm),
+        h(CollapsibleNote, { key: spec.action || 'confirm', className: 'pp-text' }, spec.confirm),
         spec.needsIds === true
           ? h(
               'div',
@@ -927,7 +1100,7 @@ window.__ModuleLoader__.load({
         { className: 'pp-more' },
         h('h2', { className: 'pp-section' }, '更多操作'),
         h(
-          'p',
+          CollapsibleNote,
           { className: 'pp-meta' },
           '这些事也能在对话里用 /manager 命令做（按钮上悬停能看到是哪条命令）。危险的动作会先问你一次；出错时先显示插件原话，再补一句人话解释。',
         ),
@@ -1115,7 +1288,7 @@ window.__ModuleLoader__.load({
                   h('h2', { className: 'pp-section' }, PANEL_TITLE),
                   currentPath === null
                     ? h('p', { className: 'pp-warn' }, '没认出当前会话所在的工作区，先按最近有活动的那个排。')
-                    : h('p', { className: 'pp-intro' }, '项目做到哪一步、哪一步在等你，都摊在这里。检查由插件自己跑、结论由插件自己算 —— 这里只如实显示。'),
+                    : h(CollapsibleNote, { className: 'pp-intro' }, '项目做到哪一步、哪一步在等你，都摊在这里。检查由插件自己跑、结论由插件自己算 —— 这里只如实显示。'),
                 ),
                 h(
                   'button',
@@ -1144,7 +1317,7 @@ window.__ModuleLoader__.load({
         null,
         h('h2', { className: 'pp-section' }, '怎样算做完'),
         h(
-          'p',
+          CollapsibleNote,
           { className: 'pp-meta', style: { marginBottom: 8 } },
           '你们说好的条件，一条一条列在下面（插件里管它叫「验收标准」）。每条检查下面的「证明了什么 / 没证明什么 / 请你看什么」是它的检查声明，由你随检查一起批准。',
         ),
@@ -1163,11 +1336,15 @@ window.__ModuleLoader__.load({
               h('span', { className: 'pp-meta' }, item.text),
             ),
             h(
-              'div',
-              { className: 'pp-meta', style: { marginTop: 4 } },
-              '怎么核对：' + item.check + ' · 由哪块活来保证：' + covering,
+              CollapsibleBlock,
+              { measureKey: item.id },
+              h(
+                'div',
+                { className: 'pp-meta', style: { marginTop: 4 } },
+                '怎么核对：' + item.check + ' · 由哪块活来保证：' + covering,
+              ),
+              ...claimNodes(item.claims, { marginTop: 2 }),
             ),
-            claimNodes(item.claims, { marginTop: 2 }),
             (item.claims || []).some(function (claim) {
               return claim && claim.missing === true
             })
@@ -1189,11 +1366,15 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'pp-meta' }, '项目级命令检查，不占 AC 编号'),
                 ),
                 h(
-                  'div',
-                  { className: 'pp-meta', style: { marginTop: 4 } },
-                  '怎么核对：' + overallCheck.check,
+                  CollapsibleBlock,
+                  { measureKey: 'overall-check' },
+                  h(
+                    'div',
+                    { className: 'pp-meta', style: { marginTop: 4 } },
+                    '怎么核对：' + overallCheck.check,
+                  ),
+                  ...claimNodes(overallCheck.claims, { marginTop: 2 }),
                 ),
-                claimNodes(overallCheck.claims, { marginTop: 2 }),
                 overallCheck.missing
                   ? h(
                       'div',
@@ -1224,7 +1405,7 @@ window.__ModuleLoader__.load({
         'div',
         null,
         h('h2', { className: 'pp-section' }, '分成哪几块活'),
-        h('p', { className: 'pp-meta', style: { marginBottom: 8 } }, '每一块活交给一个子对话去做。'),
+        h(CollapsibleNote, { className: 'pp-meta', style: { marginBottom: 8 } }, '每一块活交给一个子对话去做。'),
         h(
           'div',
           { className: 'pp-scroll-box' },
@@ -1242,9 +1423,30 @@ window.__ModuleLoader__.load({
               h('span', { className: 'pp-meta' }, '重试 ' + part.attempts + ' 次'),
             ),
             h(
-              'div',
-              { className: 'pp-meta', style: { marginTop: 4 } },
-              '要交的证据：' + part.evidence + ' · 先做：' + dependsOn + ' · 会动这些文件：' + (part.files.join('、') || '无'),
+              CollapsibleBlock,
+              { measureKey: part.id },
+              h(
+                'div',
+                { className: 'pp-meta', style: { marginTop: 4 } },
+                '要交的证据：' + part.evidence + ' · 先做：' + dependsOn + ' · 会动这些文件：' + (part.files.join('、') || '无'),
+              ),
+              part.latestCheck
+                ? h(
+                    'div',
+                    { className: 'pp-review-box' },
+                    h(
+                      'div',
+                      { className: 'pp-meta' },
+                      '最近一次检查（第 ' +
+                        part.latestCheck.attempt +
+                        ' 次 · ' +
+                        part.latestCheck.statusLabel +
+                        '）',
+                    ),
+                    checkViewNodes(part.latestCheck.checks),
+                  )
+                : null,
+              reviewLines(part.review),
             ),
             part.strayUnchecked
               ? h('div', { className: 'pp-warn' }, '没法查有没有动计划外的文件（不是 git 仓库，或 git 跑不起来）')
@@ -1262,23 +1464,6 @@ window.__ModuleLoader__.load({
                   '这块活的旧待确认结果已经作废：它覆盖的检查或声明后来改过并重新批准了，不能再点头；重新派分并验收后才能算完成。',
                 )
               : null,
-            part.latestCheck
-              ? h(
-                  'div',
-                  { className: 'pp-review-box' },
-                  h(
-                    'div',
-                    { className: 'pp-meta' },
-                    '最近一次检查（第 ' +
-                      part.latestCheck.attempt +
-                      ' 次 · ' +
-                      part.latestCheck.statusLabel +
-                      '）',
-                  ),
-                  checkViewNodes(part.latestCheck.checks),
-                )
-              : null,
-            reviewLines(part.review),
           )
           }),
         ),
@@ -1318,6 +1503,12 @@ window.__ModuleLoader__.load({
         returned: '上一轮被打回了' + (stage.reason ? '：' + stage.reason : '。'),
         done: '已确认 —— 项目完成。',
       }
+      const hasBody = Boolean(
+        stage.summary ||
+          (stage.evidence && stage.evidence.length > 0) ||
+          (stage.checks && stage.checks.length > 0) ||
+          stage.overall,
+      )
       return h(
         'div',
         { style: { marginTop: 20 } },
@@ -1333,33 +1524,39 @@ window.__ModuleLoader__.load({
                 '上一轮收尾验收的旧结果已经作废：之后有检查或声明改过并重新批准了，旧结果不能再确认，要重新跑一遍再点头。',
               )
             : null,
-          stage.summary ? h('p', { className: 'pp-text' }, '摘要：' + stage.summary) : null,
-          evidenceLines(stage.evidence),
-          stage.checks && stage.checks.length > 0
+          hasBody
             ? h(
-                'div',
-                { className: 'pp-review-box' },
-                h(
-                  'div',
-                  { className: 'pp-meta' },
-                  stage.stale === true
-                    ? '已作废的上一轮收尾验收重跑的检查与当时声明（仅作历史）'
-                    : '最近一次收尾验收重跑的检查与当时声明',
-                ),
-                checkViewNodes(stage.checks),
-              )
-            : null,
-          stage.overall
-            ? h(
-                'div',
-                { className: 'pp-review-box' },
-                h(
-                  'div',
-                  { className: 'pp-meta' },
-                  '整体核对（项目级命令检查，不占 AC 编号）' +
-                    (stage.stale === true ? '（旧结果，已作废，仅作历史）' : ''),
-                ),
-                checkViewNodes([stage.overall]),
+                CollapsibleBlock,
+                { key: stage.state || 'acceptance', measureKey: 'acceptance' },
+                stage.summary ? h('p', { className: 'pp-text' }, '摘要：' + stage.summary) : null,
+                evidenceLines(stage.evidence),
+                stage.checks && stage.checks.length > 0
+                  ? h(
+                      'div',
+                      { className: 'pp-review-box' },
+                      h(
+                        'div',
+                        { className: 'pp-meta' },
+                        stage.stale === true
+                          ? '已作废的上一轮收尾验收重跑的检查与当时声明（仅作历史）'
+                          : '最近一次收尾验收重跑的检查与当时声明',
+                      ),
+                      checkViewNodes(stage.checks),
+                    )
+                  : null,
+                stage.overall
+                  ? h(
+                      'div',
+                      { className: 'pp-review-box' },
+                      h(
+                        'div',
+                        { className: 'pp-meta' },
+                        '整体核对（项目级命令检查，不占 AC 编号）' +
+                          (stage.stale === true ? '（旧结果，已作废，仅作历史）' : ''),
+                      ),
+                      checkViewNodes([stage.overall]),
+                    )
+                  : null,
               )
             : null,
         ),
@@ -1644,7 +1841,7 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'pp-card pp-gate' },
           h('h2', { className: 'pp-section', style: { marginTop: 0 } }, spec.title),
-          h('p', { className: 'pp-text' }, spec.text),
+          h(CollapsibleNote, { key: spec.key, className: 'pp-text' }, spec.text),
         )
       }
 
@@ -1658,7 +1855,7 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'pp-card pp-gate' },
             h('h2', { className: 'pp-section', style: { marginTop: 0 } }, spec.title),
-            h('p', { className: 'pp-text' }, spec.text),
+            h(CollapsibleNote, { key: spec.key, className: 'pp-text' }, spec.text),
             h('textarea', {
               className: 'pp-reason',
               placeholder: '打回理由（点「打回」时必填）：哪里不对、要怎么改',
@@ -1720,7 +1917,7 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'pp-card pp-gate' },
         h('h2', { className: 'pp-section', style: { marginTop: 0 } }, spec.title),
-        h('p', { className: 'pp-text' }, spec.text),
+        h(CollapsibleNote, { key: spec.key, className: 'pp-text' }, spec.text),
         spec.alsoWaiting > 0
           ? h('p', { className: 'pp-quiet' }, '另有 ' + spec.alsoWaiting + ' 件在等你')
           : null,
@@ -1834,7 +2031,9 @@ window.__ModuleLoader__.load({
             h('span', { className: 'pp-meta' }, detail.project.phaseLabel),
             h('span', { className: 'pp-meta' }, '最后更新 ' + formatTime(detail.updatedAt)),
           ),
-          detail.project.goal ? h('p', { className: 'pp-text' }, detail.project.goal) : null,
+          detail.project.goal
+            ? h(CollapsibleNote, { key: detail.project.slug || 'goal', className: 'pp-text' }, detail.project.goal)
+            : null,
         ),
         renderGate(detail, gate),
         renderCriteria(
@@ -2475,6 +2674,12 @@ window.__ModuleLoader__.load({
       globalThis.__PROJECT_PANEL_HOOKS__.pure = {
         decisionKey: decisionKey,
         detailBelongsTo: detailBelongsTo,
+        // 说明文字的折叠：视图是纯的，组件按真实布局量「有没有超过三行」。
+        noteView: noteView,
+        CollapsibleNote: CollapsibleNote,
+        blockView: blockView,
+        CollapsibleBlock: CollapsibleBlock,
+        renderDetail: renderDetail,
         gateSpec: gateSpec,
         gateText: gateText,
         renderGate: renderGate,

@@ -76,9 +76,16 @@ npm pack --dry-run
 
 ## 3. 版本
 
-当前 `0.9.0`。0.8.1 → 0.9.0 是验收可信度（检查声明、整体核对重批、证据快照、旧结果失效与旧项目补齐；行为变化，0.x 阶段跳 minor）加 DSH 0.3.0-rc.5 的兼容确认。`engines.dsh` 不动，仍是 `>=0.2.3-alpha.2 <0.4.0`；`格式：2` 不升，没有新增迁移。**0.9.0 的真实补跑已在 DSH 0.3.0-rc.5 上完成（2026-12-24）；rc.5 已写进已验证清单，rc.4 不可复现、不写进清单。**
+当前 `0.9.1`。0.9.0 → 0.9.1 是项目面板的展示改进：长说明与 AC / P / 收尾卡片正文默认折叠、各自下箭头展开；不改状态格式、命令、工具、DSH 期望范围与已验证版本。`engines.dsh` 仍是 `>=0.2.3-alpha.2 <0.4.0`；`格式：2` 不升，没有新增迁移。**0.9.1 沿用 0.9.0 在 DSH 0.3.0-rc.5 上的真实补跑结论（2026-12-24）；rc.5 在已验证清单里，rc.4 不可复现、不写进清单。**
 
-**0.9.0 发布说明**（GitHub Release 正文抄这一节即可；验证范围与未验证项见本节末尾与下方「已知的未验证项」）：
+**0.9.1 发布说明**（GitHub Release 正文抄这一节即可）：
+
+- **长说明默认折叠**：项目目标、面板与区块导语、裁决卡和「更多操作」的说明默认只露约 3 行；内容真的超过 3 行才出现「展开全文 ▾」，点开看全文，底部「收起 ▴」恢复。展开状态按块独立保存，每 2 秒轮询刷新时不会自动收起；说明原文不删改。
+- **AC / P / 收尾卡片**：AC 卡的编号 + 标准正文、P 卡的编号 + 标题 + 状态 + 重试次数、收尾区块的标题与当前状态行始终可见；卡片正文（AC：「怎么核对」+ 检查声明；P：证据 + 最近一次检查 + 审查；收尾：摘要 + 证据 + 重跑检查 + 整体核对）整块默认约 3 行，每张卡一个下箭头。警告 / 报错（缺声明、待批准、越界、作废旧结果）留在折叠外，始终可见。
+- **其它**：`/manager status`、`/manager doctor`、命令与工具行为不变；`格式：2` 不升、无迁移；`package.json` 版本升到 0.9.1；`engines.node` 仍 `>=22`，`engines.dsh` 仍 `>=0.2.3-alpha.2 <0.4.0`。0.9.0 的 rc.5 真实补跑与 `VERIFIED_VERSIONS` 不变。
+- **验证**：`node test/run.js` 727/727 全绿；`node scripts/check.js && node scripts/pack-check.js` 退出码 0；真实项目面板里点开 / 收起（说明、AC、P、收尾）已验过。0.9.1 只改客户端展示，未重新做 rc.5 全流程补跑，沿用 0.9.0 的结论。
+
+**0.9.0 发布说明（历史）**（GitHub Release 正文抄这一节即可；验证范围与未验证项见本节末尾与下方「已知的未验证项」）：
 
 - **检查声明**：每条命令 / 产物检查必须写 `proves`（证明了什么）与 `notProves`（没证明什么）两项声明；判断型标准必须只写 `lookFor`（请你看什么）。声明单行、去首尾空白后非空、最多 300 字；缺项、半套、重复、类型不符、换行、超长，在立项、计划批准、单条批准与读文件时都被拒绝并点名是哪条 AC（整体核对同理）。插件**只校验结构，不评语义好坏**：不比较是否与标准同义、不判断 `notProves` 是否充分、不评分、不自动补默认声明；是否说清楚由用户批准时判断。
 - **批准与失效**：声明原文是检查定义的一部分，进入该条检查的指纹（`## 标准`）。改检查或任一声明，该条变成待批准，派分与验收被挡，直到用户经 `/manager approve-criteria` 单独批准（批准前先摊开新的声明原文）；只改一条不影响其余检查的批准。重新批准后，按旧检查 / 旧声明验收通过或用户确认过的部分标成「需重验」，正在等用户确认的部分与待确认的收尾结果作废、不能再确认 —— 必须重新派分 / 重跑并产出与当前声明一致的新结果。旧结果留在历史里，带旧声明快照。旧检查（一条声明都没写）在 0.8.1 下的规范化指纹保持不变，升级本身不会把旧批准判成「检查变了」。
@@ -141,7 +148,7 @@ npm pack --dry-run
 
 ## 4. CI
 
-`.github/workflows/ci.yml` 在 PR 与 push 到 `main`/`master` 时跑 Node 22 与 24，三个检查同上。**已实际跑过且全绿**（2026-11-25 的 5 次 push 都是 success）。**0.9.0 这次没有触发 CI**：本地只在 Windows / Node v24.15.0 上跑了三项检查（全绿）；push 之后由 GitHub Actions 在 Linux / Node 22 与 24 上补跑，发布前请先看结果。
+`.github/workflows/ci.yml` 在 PR 与 push 到 `main`/`master` 时跑 Node 22 与 24，三个检查同上。**已实际跑过且全绿**。0.9.0 的提交 `28bdd67` push 后 CI 通过（Linux / Node 22 与 24）；0.9.1 的提交在推送后同样由 GitHub Actions 跑这套矩阵，发布前以 CI 结果为准。
 
 ## 5. 发版（需要 npm 凭据，人来做）
 
@@ -152,19 +159,20 @@ npm publish --access public
 
 发布之后**不要相信 `+ name@version` 那行**：
 
-1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.9.0），`dist.tarball` 能下载。
+1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.9.1），`dist.tarball` 能下载。
 2. 在干净 profile 里真装一遍：`dsh plugin --profile test add dsh-project-manager-plugin`。
 3. 新包名可能先留一个 `0.0.0-stage` 占位壳；国内镜像还可能把旧壳当 `latest`（`registry.npmmirror.com`），必要时让它重新抓取：`curl -X PUT https://registry.npmmirror.com/dsh-project-manager-plugin/sync`。
 
 ## 已知的未验证项
 
 - `engines.dsh` 的已验证范围目前到 0.2.3-alpha.2、0.3.0-rc.1 与 0.3.0-rc.5（0.9.0 真实补跑）—— 上界 `<0.4.0` 是声明，不是实测；清单外的版本靠运行时能力探测而不是版本号来工作，能不能用看 `/manager doctor` 的能力清单
-- **0.9.0 的真实补跑在 DSH 0.3.0-rc.5 上逐项通过（2026-12-24），详见 [docs/verification/0.9.0-real-rerun.md](docs/verification/0.9.0-real-rerun.md)**。补跑目标原为 0.3.0-rc.4，本机安装已自动更新到 **0.3.0-rc.5**，rc.4 不可复现；0.9.0 没有在 rc.4 上补跑，rc.4 不在已验证清单里。补跑沿用既有 Standard 会话与 `acceptance-credibility` 项目（用户接受，不是新会话 + 一次性工作区）；收尾验收（`manager_accept`）的整体核对执行与用户最终确认是同一项目收尾的下一步；`plugin_manager` 的 bundle / plugin 行未取得；Chat preset 未实测。只在本轮完成的范围内记录证据，不扩成整个 0.3 系列的保证。
+- **0.9.0 的真实补跑在 DSH 0.3.0-rc.5 上逐项通过（2026-12-24），详见 [docs/verification/0.9.0-real-rerun.md](docs/verification/0.9.0-real-rerun.md)**。补跑目标原为 0.3.0-rc.4，本机安装已自动更新到 **0.3.0-rc.5**，rc.4 不可复现；0.9.0 没有在 rc.4 上补跑，rc.4 不在已验证清单里。补跑沿用既有 Standard 会话与 `acceptance-credibility` 项目（用户接受，不是新会话 + 一次性工作区）；收尾验收（`manager_accept`）的整体核对执行与用户最终确认已于 2026-12-24 完成；`plugin_manager` 的 bundle / plugin 行未取得；Chat preset 未实测。只在本轮完成的范围内记录证据，不扩成整个 0.3 系列的保证。
 - rc.3→rc.4、rc.4→rc.5 的升级指南在安装里缺段，包内也没有 changelog；rc.5 上的结论只来自已完成的运行时实测与源码核对，不等于官方保证。
 - `plugin_manager` 的 bundle / plugin 行若仍因权限拿不到，就不写成已核对；active 由工具注册、路由、客户端槽位与运行时行为证明。
 - Chat preset 下 `manager_*` 不可见来自 DSH 的 rc.2 升级指南（内置 Chat 只留网页工具）；0.9.0 的本轮补跑使用的是 Standard 会话，未在 Chat 模式实测。
 - 测试只在 Windows 上跑过；CI 跑的是 Linux（Node 22 / 24）且已绿
-- 0.9.0 的自动化测试在本机 Windows / Node v24.15.0 上跑过（727 条全绿）；CI 的 Node 22/24 矩阵是 2026-11-25 的旧记录，0.9.0 尚未在 CI 上跑过。
+- 0.9.0 与 0.9.1 的自动化测试在本机 Windows / Node v24.15.0 上跑过（727 条全绿）；0.9.0 的提交 `28bdd67` 在 CI 的 Linux / Node 22、24 矩阵上通过；0.9.1 的提交在推送后由同一矩阵验证。
+- 0.9.1 只改项目面板的折叠展示；没有重跑 rc.5 的完整真实补跑，沿用 0.9.0 的已确认结论。
 - git 快照只在少数真实仓库上验证过
 - 没有对「DSH 升级后插件能不能装上」做过回归；`/manager doctor` 只能事后告诉你缺了什么
 - 改包名之前装过的 profile 不会自动迁移，需要重装

@@ -492,6 +492,10 @@ test('更多操作区画出五个维护动作的入口，悬停提示里带对�
   )
   // 初始没有打开任何确认块：危险动作必须先展开才可能提交。
   assert.equal(findAll(tree, (node) => node.className === 'pp-confirm').length, 0)
+
+  const notes = findAll(tree, (node) => node.type === pure.CollapsibleNote)
+  assert.equal(notes.length, 1)
+  assert.match(textOf(notes[0]), /这些事也能在对话里用/)
 })
 
 test('放弃项目：理由空着不让确认，填了才让点；宿主原文失败时照实显示', () => {
@@ -513,6 +517,10 @@ test('放弃项目：理由空着不让确认，填了才让点；宿主原文�
   assert.match(textOf(empty), /不会删/)
   assert.equal(findAll(empty, (node) => node.type === 'textarea').length, 1)
   assert.equal(findAll(empty, (node) => node.type === 'button')[0].props.disabled, true)
+
+  const emptyNotes = findAll(empty, (node) => node.type === pure.CollapsibleNote)
+  assert.equal(emptyNotes.length, 1)
+  assert.equal(textOf(emptyNotes[0]), abandon.confirm)
 
   const filled = pure.moreConfirmView({ ...base, reason: '不想做了' })
   assert.equal(findAll(filled, (node) => node.type === 'button')[0].props.disabled, false)
@@ -717,6 +725,74 @@ test('怎样算做完：条目装进可下滑的框，标题留在框外', () =>
   assert.match(textOf(boxes[0]), /AC-1/)
   assert.match(textOf(boxes[0]), /AC-2/)
   assert.doesNotMatch(textOf(boxes[0]), /怎样算做完/, '标题不该跟着列表一起滚')
+
+  const notes = findAll(tree, (node) => node.type === pure.CollapsibleNote)
+  assert.equal(notes.length, 1, '只有区块导语进入折叠组件')
+  assert.match(textOf(notes[0]), /你们说好的条件/)
+  assert.equal(findAll(boxes[0], (node) => node.type === pure.CollapsibleNote).length, 0, '导语不在滚动列表里')
+  assert.match(pure.pageCss, /\.pp-note-clamp\{[^}]*-webkit-line-clamp:3/)
+
+  const blocks = findAll(tree, (node) => node.type === pure.CollapsibleBlock)
+  assert.equal(blocks.length, 2, '每张 AC 卡一个正文折叠体')
+  assert.ok(blocks.every((node) => !textOf(node).includes('能登录') && !textOf(node).includes('能退出')), 'AC 标题行留在折叠体外')
+  assert.ok(blocks.some((node) => textOf(node).includes('怎么核对：命令 node test')))
+  assert.match(pure.pageCss, /\.pp-fold-body\{[^}]*max-height:calc\(/)
+
+  const longBlock = '卡片正文'.repeat(30)
+  const closedBlock = pure.blockView({ children: longBlock, overflowing: true, open: false })
+  const closedBody = findAll(closedBlock, (node) => node.props && /pp-fold-body/.test(node.props.className || ''))[0]
+  assert.ok(closedBody, '块级折叠体要画出来')
+  assert.doesNotMatch(closedBody.props.className, /is-open/)
+  assert.equal(textOf(closedBody), longBlock)
+  const closedBlockButton = findAll(closedBlock, (node) => node.type === 'button')[0]
+  assert.equal(closedBlockButton.props['aria-expanded'], false)
+  assert.match(textOf(closedBlockButton), /^展开全文\s*$/)
+  const openedBlock = pure.blockView({ children: longBlock, overflowing: true, open: true })
+  const openedBody = findAll(openedBlock, (node) => node.props && /pp-fold-body/.test(node.props.className || ''))[0]
+  assert.match(openedBody.props.className, /is-open/)
+  const openedBlockButton = findAll(openedBlock, (node) => node.type === 'button')[0]
+  assert.equal(openedBlockButton.props['aria-expanded'], true)
+  assert.match(textOf(openedBlockButton), /^收起\s*$/)
+  const shortBlock = pure.blockView({ children: '短正文', overflowing: false, open: false })
+  assert.equal(findAll(shortBlock, (node) => node.type === 'button').length, 0, '没被截断就不给下箭头')
+
+  // 折叠组件本身：超三行才有下箭头；默认夹住，展开去掉夹子，再点收起。
+  const longText = '这是一段需要折叠的说明。'.repeat(30)
+  const closed = pure.noteView({ text: longText, overflowing: true, open: false })
+  const closedParagraph = findAll(closed, (node) => node.type === 'p')[0]
+  const closedButton = findAll(closed, (node) => node.type === 'button')[0]
+  assert.match(closedParagraph.props.className, /pp-note-clamp/)
+  assert.equal(textOf(closedParagraph), longText)
+  assert.equal(closedButton.props['aria-expanded'], false)
+  assert.match(textOf(closedButton), /^展开全文\s*$/)
+  const opened = pure.noteView({ text: longText, overflowing: true, open: true })
+  assert.doesNotMatch(findAll(opened, (node) => node.type === 'p')[0].props.className, /pp-note-clamp/)
+  const openedButton = findAll(opened, (node) => node.type === 'button')[0]
+  assert.equal(openedButton.props['aria-expanded'], true)
+  assert.match(textOf(openedButton), /^收起\s*$/)
+  const short = pure.noteView({ text: '短说明', overflowing: false, open: false })
+  assert.equal(findAll(short, (node) => node.type === 'button').length, 0, '没被截断就不给下箭头')
+
+  // 项目目标也是说明性文字，走同一个折叠组件。
+  const detailTree = pure.renderDetail(
+    {
+      problems: {},
+      project: { name: '演示', phaseLabel: '执行', goal: '项目目标说明', slug: 'demo' },
+      updatedAt: '',
+      decision: null,
+      criteria: [],
+      retiredCriteria: [],
+      overallCheck: null,
+      parts: [],
+      approvals: [],
+      acceptanceStage: { state: 'none' },
+      slug: 'demo',
+    },
+    { mode: 'idle', reason: '', busy: false, result: null, setMode: noop, setReason: noop, submit: noop },
+    { submit: noop, busy: false, result: null },
+  )
+  const detailNotes = findAll(detailTree, (node) => node.type === pure.CollapsibleNote)
+  assert.ok(detailNotes.some((node) => textOf(node) === '项目目标说明'), '项目目标走折叠组件')
 })
 
 test('分成哪几块活：条目装进可下滑的框，标题留在框外', () => {
@@ -739,6 +815,15 @@ test('分成哪几块活：条目装进可下滑的框，标题留在框外', ()
   assert.equal(boxes.length, 1, '部分列表要有一个自己的滚动框')
   assert.match(textOf(boxes[0]), /P1/)
   assert.doesNotMatch(textOf(boxes[0]), /分成哪几块活/, '标题不该跟着列表一起滚')
+
+  const notes = findAll(tree, (node) => node.type === pure.CollapsibleNote)
+  assert.equal(notes.length, 1)
+  assert.match(textOf(notes[0]), /每一块活交给一个子对话去做/)
+
+  const blocks = findAll(tree, (node) => node.type === pure.CollapsibleBlock)
+  assert.equal(blocks.length, 1, '每张 P 卡一个正文折叠体')
+  assert.match(textOf(blocks[0]), /要交的证据：test/)
+  assert.doesNotMatch(textOf(blocks[0]), /^P1/, 'P 卡标题行留在折叠体外')
 })
 
 // ── 0.7.0：会话头入口按钮 + 右侧覆盖式抽屉 ─────────────────────
@@ -870,6 +955,10 @@ test('抽屉：关着不画浮层；打开 portal 到 body，复用同一个 Pan
     assert.equal(drawer.length, 1, '抽屉自己贴屏幕右边')
     assert.match(textOf(drawer[0]), /项目面板/, '抽屉有自己的标题行')
     assert.ok(findButton(tree, '关闭'), '标题行里有关闭按钮')
+
+    const notes = findAll(tree, (node) => node.type === pure.CollapsibleNote)
+    assert.equal(notes.length, 1, '抽屉导语走折叠组件')
+    assert.match(textOf(notes[0]), /项目做到哪一步/)
 
     const panels = findAll(tree, (node) => node.type === pure.Panel)
     assert.equal(panels.length, 1, '内容复用同一个 Panel 组件')
@@ -1157,6 +1246,13 @@ test('计划批准卡摊开每条检查与声明原文，写明同意计划 = �
   assert.match(text, /请你看什么：看退出后的页面/)
   assert.match(text, /同意计划 = 同意每条检查及其声明/)
   assert.match(text, /同意，开始执行/)
+
+  const gateTree = pure.renderGate(detail, gate)
+  const notes = findAll(gateTree, (node) => node.type === pure.CollapsibleNote)
+  assert.equal(notes.length, 1, '只有裁决说明进入折叠组件')
+  assert.match(textOf(notes[0]), /这份计划把活分成/)
+  assert.doesNotMatch(textOf(notes[0]), /证明了什么：/, '检查声明不进折叠组件')
+  assert.match(text, /证明了什么：node test 退出码为 0/)
 })
 
 test('单独批准检查：每条待批准项的声明先摊开，再让人点批准', () => {
@@ -1208,13 +1304,19 @@ const OVERALL_VIEW = {
 }
 
 test('怎样算做完：整体核对画出命令与声明，旧检查与刚改过都标出来', () => {
-  const fresh = textOf(pure.renderCriteria([], [], OVERALL_VIEW, false))
+  const freshTree = pure.renderCriteria([], [], OVERALL_VIEW, false)
+  const fresh = textOf(freshTree)
   assert.match(fresh, /整体核对/)
   assert.match(fresh, /项目级命令检查，不占 AC 编号/)
   assert.match(fresh, /怎么核对：命令 node test\/run\.js/)
   assert.match(fresh, /证明了什么：node test\/run\.js 退出码 0 且输出 pass 12/)
   assert.match(fresh, /没证明什么：没验证真实界面交互/)
   assert.doesNotMatch(fresh, /缺声明|刚改过/)
+
+  const freshBlocks = findAll(freshTree, (node) => node.type === pure.CollapsibleBlock)
+  assert.equal(freshBlocks.length, 1)
+  assert.match(textOf(freshBlocks[0]), /怎么核对：命令 node test\/run\.js/)
+  assert.doesNotMatch(textOf(freshBlocks[0]), /^整体核对/, '标题行留在折叠体外')
 
   // 整体核对刚改过：标准区指出计划批准失效、怎么重批，并说清已有的批准不被重置。
   const pending = textOf(pure.renderCriteria([], [], OVERALL_VIEW, true))
@@ -1349,22 +1451,26 @@ function idleGate() {
 }
 
 test('分成哪几块活：最近一次检查画出结果、当时声明与旧记录标记', () => {
-  const fresh = textOf(
-    pure.renderParts([
-      aPart({
-        attempt: 1,
-        at: '2026-11-23T06:00:00.000Z',
-        status: 'accepted',
-        statusLabel: '验收通过',
-        checks: [PASS_VIEW],
-      }),
-    ]),
-  )
+  const freshTree = pure.renderParts([
+    aPart({
+      attempt: 1,
+      at: '2026-11-23T06:00:00.000Z',
+      status: 'accepted',
+      statusLabel: '验收通过',
+      checks: [PASS_VIEW],
+    }),
+  ])
+  const fresh = textOf(freshTree)
   assert.match(fresh, /最近一次检查（第 1 次 · 验收通过）/)
   assert.match(fresh, /AC-1\s+通过/)
   assert.match(fresh, /证明了什么：命令 check 退出码 0/)
   assert.match(fresh, /没证明什么：没验证界面/)
   assert.match(fresh, /明细：命令 check → 退出码 0/)
+
+  const freshBlocks = findAll(freshTree, (node) => node.type === pure.CollapsibleBlock)
+  assert.equal(freshBlocks.length, 1)
+  assert.match(textOf(freshBlocks[0]), /最近一次检查（第 1 次 · 验收通过）/)
+  assert.match(textOf(freshBlocks[0]), /证明了什么：命令 check 退出码 0/)
 
   const old = textOf(
     pure.renderParts([
@@ -1488,19 +1594,27 @@ test('收尾确认卡与收尾进度都画出 AC 检查与整体核对的声明�
   assert.match(text, /没证明什么：整体核对没验证真实界面/)
   assert.match(text, /确认，项目完成/)
 
-  const stageText = textOf(
-    pure.renderAcceptance({
-      state: 'pending-confirmation',
-      summary: '逐条跑过',
-      evidence: ['test：全绿'],
-      checks: [PASS_VIEW],
-      overall,
-    }),
-  )
+  const stageTree = pure.renderAcceptance({
+    state: 'pending-confirmation',
+    summary: '逐条跑过',
+    evidence: ['test：全绿'],
+    checks: [PASS_VIEW],
+    overall,
+  })
+  const stageText = textOf(stageTree)
+  assert.match(stageText, /整体跑完了，结果在等你点头。/)
   assert.match(stageText, /最近一次收尾验收重跑的检查与当时声明/)
   assert.match(stageText, /AC-1\s+通过/)
   assert.match(stageText, /整体核对（项目级命令检查，不占 AC 编号）/)
   assert.match(stageText, /证明了什么：整体核对：check 退出码 0/)
+
+  const stageBlocks = findAll(stageTree, (node) => node.type === pure.CollapsibleBlock)
+  assert.equal(stageBlocks.length, 1, '收尾卡片正文进一个折叠体')
+  assert.match(textOf(stageBlocks[0]), /摘要：逐条跑过/)
+  assert.match(textOf(stageBlocks[0]), /test：全绿/)
+  assert.match(textOf(stageBlocks[0]), /AC-1\s+通过/)
+  assert.match(textOf(stageBlocks[0]), /整体核对（项目级命令检查，不占 AC 编号）/)
+  assert.doesNotMatch(textOf(stageBlocks[0]), /整体跑完了，结果在等你点头。/, '状态行与标题留在折叠体外')
 })
 
 test('作废的旧结果：部分标需重验并说明，收尾进度写明旧结果已作废', () => {
