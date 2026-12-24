@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
-import { REVIEW, manualClock, world, writeRecords } from './world.js'
+import { REVIEW, asLegacyProject, manualClock, world, writeRecords } from './world.js'
 import { checked, judged, OVERALL } from './fixtures.js'
 
 const AT = '2026-11-23T06:00:00.000Z'
@@ -503,6 +503,147 @@ test('整体核对闸门：改过要求重新批准计划；旧检查缺声明�
   assert.equal(legacy.acceptRun({ summary: 'x', evidence: ['test：ok'] }).problem, missing)
   assert.equal(legacy.approveCriteria({ by: 'user' }).problem, missing)
   assert.equal(legacy.approvePlan({ by: 'user' }).problem, missing)
+})
+
+test('旧项目 AC 缺声明闸门：已批准计划照常派分；验收 / 收尾 / 计划批准 / 单条批准都点名挡住且不写盘', async () => {
+  const clock = manualClock()
+  const { store, state } = world({ now: clock.now, runChild: async () => DONE })
+  state.startProject({ name: 'demo', goal: '把登录做出来', acceptance: checked(['能登录']) })
+  state.submitPlan({ parts: ONE_PART })
+  assert.equal(state.approvePlan({ by: 'user' }).ok, true)
+
+  // 升级后的旧项目：验收标准没有声明，批准指纹仍是按旧检查算的那一把，格式不变。
+  asLegacyProject(store, 'demo', { standard: true, overall: false })
+  const legacy = state.status('demo').project
+  assert.equal(legacy.legacy, false)
+  assert.equal(legacy.formatVersion, 2)
+  assert.deepEqual(legacy.missingClaims, ['AC-1'])
+  assert.deepEqual(legacy.pendingCriteria, [])
+  assert.equal(legacy.approved, true)
+
+  // 查看与已批准计划下的派分不受这条额外拦截。
+  assert.equal(state.status('demo').ok, true)
+  assert.equal((await state.dispatchNext()).ok, true)
+
+  const before = JSON.stringify(store.read('demo'))
+  for (const [what, result] of [
+    ['verifyPart', state.verifyPart({ part: 'P1' })],
+    ['acceptRun', state.acceptRun({ summary: '逐条跑过', evidence: ['test：check 通过'] })],
+    ['acceptProject', state.acceptProject({ by: 'user' })],
+    ['approvePlan', state.approvePlan({ by: 'user' })],
+    ['approveCriteria', state.approveCriteria({ by: 'user' })],
+    ['approveCriteria AC-1', state.approveCriteria({ by: 'user', ids: ['AC-1'] })],
+  ]) {
+    assert.equal(result.ok, false, what)
+    assert.match(result.problem, /缺声明/, what)
+    assert.match(result.problem, /AC-1/, what)
+    assert.match(result.problem, /证明了什么/, what)
+    assert.match(result.problem, /没证明什么/, what)
+    assert.match(result.problem, /approve-criteria/, what)
+    assert.match(result.problem, /approve/, what)
+  }
+  assert.equal(JSON.stringify(store.read('demo')), before, '被拒时一字不写')
+  assert.match(
+    state.verifyPart({ part: 'P1' }).problem,
+    /计划已批准过的，再用 \/manager approve-criteria 逐条批准这些检查/,
+    '已批准计划上的旧检查走单条批准路径',
+  )
+
+  // 补写声明后才可以逐条批准；收下后按旧检查通过（或已回报）的部分转「需重验」。
+  clock.tick()
+  store.write('demo', {
+    acceptance: store
+      .read('demo')
+      .acceptance.replace(
+        '- 允许空输出：是\n',
+        '- 允许空输出：是\n- 证明了什么：命令 check 退出码为 0\n- 没证明什么：没覆盖命令 check 之外的行为\n',
+      ),
+  })
+  assert.equal(state.approveCriteria({ by: 'user', ids: ['AC-1'] }).ok, true)
+  const after = state.status('demo').project
+  assert.deepEqual(after.missingClaims, [])
+  assert.deepEqual(after.pendingCriteria, [])
+  assert.equal(after.checkApprovals[0].chg, clock.at)
+
+  // 待批准的旧计划：批准计划前先点名缺声明；补写后直接 approve，计划一次收下声明与检查指纹。
+  const pendingStore = memoryStore()
+  const pending = world({ store: pendingStore, runChild: async () => DONE }).state
+  pending.startProject({ name: 'demo', goal: '把登录做出来', acceptance: checked(['能登录']) })
+  pending.submitPlan({ parts: ONE_PART })
+  asLegacyProject(pendingStore, 'demo', { standard: false, overall: false })
+  const pendingBefore = JSON.stringify(pendingStore.read('demo'))
+  const refused = pending.approvePlan({ by: 'user' })
+  assert.equal(refused.ok, false)
+  assert.match(refused.problem, /缺声明/)
+  assert.match(refused.problem, /AC-1/)
+  assert.match(refused.problem, /补写后直接 \/manager approve 批准计划/)
+  assert.equal(JSON.stringify(pendingStore.read('demo')), pendingBefore)
+  assert.match(pending.approveCriteria({ by: 'user' }).problem, /缺声明/)
+  pendingStore.write('demo', {
+    acceptance: pendingStore
+      .read('demo')
+      .acceptance.replace(
+        '- 允许空输出：是\n',
+        '- 允许空输出：是\n- 证明了什么：命令 check 退出码为 0\n- 没证明什么：没覆盖命令 check 之外的行为\n',
+      ),
+  })
+  const approvedPlan = pending.approvePlan({ by: 'user' })
+  assert.equal(approvedPlan.ok, true, approvedPlan.problem)
+  assert.equal(pending.status('demo').project.checkApprovals.length, 1)
+
+  // 整体核对改过待重批、同时 AC 还缺声明：重批计划先点名 AC 缺声明；
+  // 补写后重批只重钉整体核对，仍待批准的 AC 检查留待逐条批准。
+  const overallStore = memoryStore()
+  const withOverall = world({
+    store: overallStore,
+    runChild: async () => DONE,
+    runVerify: () => ({ ok: true, code: 0, output: 'ok' }),
+  }).state
+  withOverall.startProject({
+    name: 'demo',
+    goal: '把登录做出来',
+    acceptance: checked(['能登录']),
+    verify: OVERALL,
+  })
+  withOverall.submitPlan({ parts: ONE_PART })
+  assert.equal(withOverall.approvePlan({ by: 'user' }).ok, true)
+  asLegacyProject(overallStore, 'demo', { standard: true, overall: true })
+  overallStore.write('demo', {
+    project: overallStore
+      .read('demo')
+      .project.replace(
+        '命令：check\n',
+        `命令：check\n证明了什么：${OVERALL.proves}\n没证明什么：${OVERALL.notProves}\n`,
+      ),
+  })
+  assert.equal(withOverall.status('demo').project.verifyPending, true)
+  const blockedByCriteria = withOverall.approvePlan({ by: 'user' })
+  assert.equal(blockedByCriteria.ok, false)
+  assert.match(blockedByCriteria.problem, /AC-1/)
+  assert.match(blockedByCriteria.problem, /缺声明/)
+  assert.match(blockedByCriteria.problem, /先补写声明，再用 \/manager approve 重新批准计划/)
+  assert.match(blockedByCriteria.problem, /再用 \/manager approve-criteria 逐条批准/)
+  assert.doesNotMatch(blockedByCriteria.problem, /补写后直接/, '整体核对待重批时不能建议直接批准计划')
+  // 单条批准也被同一道闸门挡住，并且给出同样的先后顺序（先重批计划，再逐条批准）。
+  const criteriaBlocked = withOverall.approveCriteria({ by: 'user', ids: ['AC-1'] })
+  assert.equal(criteriaBlocked.ok, false)
+  assert.match(criteriaBlocked.problem, /AC-1/)
+  assert.match(criteriaBlocked.problem, /重新批准计划/)
+  assert.match(criteriaBlocked.problem, /approve-criteria/)
+  overallStore.write('demo', {
+    acceptance: overallStore
+      .read('demo')
+      .acceptance.replace(
+        '- 允许空输出：是\n',
+        '- 允许空输出：是\n- 证明了什么：命令 check 退出码为 0\n- 没证明什么：没覆盖命令 check 之外的行为\n',
+      ),
+  })
+  const reapproved = withOverall.approvePlan({ by: 'user' })
+  assert.equal(reapproved.ok, true, reapproved.problem)
+  assert.equal(reapproved.verifyReapproved, true)
+  const afterReapprove = withOverall.status('demo').project
+  assert.equal(afterReapprove.verifyPending, false)
+  assert.deepEqual(afterReapprove.pendingCriteria, ['AC-1'])
 })
 
 test('改检查 / 声明并重批后：旧待确认部分与旧收尾结果都拒绝确认，文案点名原因与出路', async () => {

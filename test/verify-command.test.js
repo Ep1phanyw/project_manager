@@ -390,6 +390,53 @@ test('改任一声明同样让计划批准失效；重新批准只重钉整体�
   assert.deepEqual(afterThird.pendingCriteria, ['AC-2'])
 })
 
+test('整体核对待重批时重新提交计划：记一条更新，批准后收下新整体核对，已验收的部分不重来', async () => {
+  const { store, state, clock } = approvedWithVerify()
+  await state.dispatchNext()
+  assert.equal(state.verifyPart({ part: 'P1', reason: '对上' }).ok, true)
+  const before = state.status('demo').project
+  assert.equal(before.allPartsVerified, true)
+  assert.equal(before.phase, 'acceptance')
+
+  // 改整体核对的「没证明什么」：当前计划批准失效。
+  store.write('demo', {
+    project: store
+      .read('demo')
+      .project.replace(
+        `没证明什么：${OVERALL.notProves}`,
+        '没证明什么：没验证真实 DSH 里的界面交互和五处裁决卡',
+      ),
+  })
+  assert.equal(state.status('demo').project.verifyPending, true)
+
+  // 不直接重批，而是重新交一份计划：历史里要留一条「更新」，定义没变的部分保留记录。
+  clock.at = AT1
+  const resubmitted = state.submitPlan({ parts: ONE_PART })
+  assert.equal(resubmitted.ok, true, resubmitted.problem)
+  assert.equal(resubmitted.revised, true, '整体核对待重批时重交计划，历史里要留一条更新')
+  assert.equal(resubmitted.kept, 1, '定义没变的部分保留验收记录')
+
+  const awaiting = state.status('demo').project
+  assert.equal(awaiting.phase, 'awaiting-approval')
+  assert.equal(awaiting.verifyPending, false, '重交计划后是一条待批准的新计划，不再挂在整体核对失效上')
+  assert.equal(awaiting.approvals.at(-1).kind, 'revised')
+  assert.equal(awaiting.allPartsVerified, true, '重交计划不丢已验收记录')
+  assert.equal(state.nextPart().ok, false, '新计划没批准前不能派分')
+
+  // 这次是整份计划批准（不再是「只重钉整体核对」）：新整体核对与声明一起收下。
+  const reapproved = state.approvePlan({ by: 'user' })
+  assert.equal(reapproved.ok, true, reapproved.problem)
+  assert.equal(reapproved.verifyReapproved, undefined, '重交计划后走的是整份计划批准')
+  const after = state.status('demo').project
+  assert.equal(after.verifyPending, false)
+  assert.equal(after.verifyApproval.hash, checkFingerprint(after.verify))
+  assert.equal(after.verifyApproval.at, AT1)
+  assert.equal(after.verify.notProves, '没验证真实 DSH 里的界面交互和五处裁决卡')
+  assert.deepEqual(after.checkApprovals, before.checkApprovals, '没变的 AC 检查批准原样保留')
+  assert.equal(after.allPartsVerified, true, '已验收的部分不因重交计划 / 重批整体核对被作废')
+  assert.equal(after.phase, 'acceptance', '剩下没做的还是收尾验收')
+})
+
 // ── 旧项目：只有命令的整体核对 ──────────────────────────────
 
 test('旧整体核对缺声明：照常派分；验收 / 收尾 / 单条批准 / 重批前点名挡住，补写后先重批计划', async () => {
@@ -491,6 +538,53 @@ test('删掉整段整体核对也算改过：回到待批准；重新批准后�
   assert.equal(after.phase, 'executing')
   assert.doesNotMatch(store.read('demo').project, /整体核对批准/)
   assert.equal(state.nextPart().ok, true, '重新批准后可以继续派分')
+})
+
+test('旧整体核对缺声明且计划待批准：批准材料与重批卡都标出旧检查，不冒充已声明', () => {
+  const { store, state } = machine()
+  assert.equal(
+    state.startProject({
+      name: 'demo',
+      goal: '做点事',
+      acceptance: checked(['一条']),
+      verify: OVERALL,
+    }).ok,
+    true,
+  )
+  assert.equal(state.submitPlan({ parts: ONE_PART }).ok, true)
+  // 模拟从 0.8.1 升上来的待批准旧项目：整体核对只有命令，还没批准过。
+  store.write('demo', { project: asLegacyOverall(store.read('demo').project) })
+
+  const { project } = state.status('demo')
+  assert.equal(project.verifyMissingClaims, true)
+  assert.equal(project.verifyPending, false, '还没批准过的计划不适用「批准失效」')
+  assert.equal(project.phase, 'awaiting-approval')
+  assert.equal(project.decision.kind, 'approve-plan')
+  assert.equal(project.decision.overallCheck.missing, true)
+  assert.deepEqual(
+    project.decision.overallCheck.claims.map((claim) => [claim.label, claim.text]),
+    [
+      ['证明了什么', '未声明证明范围（旧检查）'],
+      ['没证明什么', '未声明证明范围（旧检查）'],
+    ],
+    '重批卡要照实标旧检查，不能把缺声明说成已声明',
+  )
+
+  // 命令 / 工具用的同一份批准材料也标旧检查，并照旧说清「同意 = 收下检查及其声明」。
+  const material = formatApprovalMaterial(project.acceptance, { verify: project.verify })
+  assert.match(material, /整体核对/)
+  assert.match(material, /证明了什么：未声明证明范围（旧检查）/)
+  assert.match(material, /没证明什么：未声明证明范围（旧检查）/)
+  assert.match(material, /同意计划 = 同意每条检查及其声明/)
+  assert.match(formatStatus(project), /整体核对还缺声明/)
+
+  // 批准前先被点名挡住：补写声明后因指纹变化，仍需重新批准计划。
+  const refused = state.approvePlan({ by: 'user' })
+  assert.equal(refused.ok, false)
+  assert.match(refused.problem, /整体核对还缺声明/)
+  assert.match(refused.problem, /证明了什么/)
+  assert.match(refused.problem, /没证明什么/)
+  assert.equal(state.status('demo').project.approvals.filter((r) => r.kind === 'approved').length, 0)
 })
 
 // ── 收尾执行与展示 ─────────────────────────────────────────

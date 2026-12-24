@@ -1124,7 +1124,11 @@ test('整体核对接线：立项收带声明的检查对象；改声明后 /man
     assert.match(approved.text, /没证明什么：没有覆盖这条整体核对之外的其它行为/)
 
     const before = readFileSync(projectPath, 'utf8')
-    const standardLine = before.split('\n').find((line) => line.startsWith('- AC-1 '))
+    // 「## 标准」里的那条批准记录：`- AC-1 <指纹> <批准时间> <变过时间>`。
+    // 注意别拿 `- AC-1 在`（编号登记）冒充它。
+    const standardLine = before
+      .split('\n')
+      .find((line) => /^- AC-1 [0-9a-f]{4,64} /.test(line))
     assert.ok(standardLine, '批准后应有 AC-1 的检查批准记录')
     assert.match(before, /整体核对批准：/)
 
@@ -1151,7 +1155,7 @@ test('整体核对接线：立项收带声明的检查对象；改声明后 /man
 
     const after = readFileSync(projectPath, 'utf8')
     assert.equal(
-      after.split('\n').find((line) => line.startsWith('- AC-1 ')),
+      after.split('\n').find((line) => /^- AC-1 [0-9a-f]{4,64} /.test(line)),
       standardLine,
       '重批整体核对不改 AC 检查的批准记录',
     )
@@ -1161,6 +1165,101 @@ test('整体核对接线：立项收带声明的检查对象；改声明后 /man
       '追加了一条批准记录',
     )
     assert.match((await commands[0].handler({ rawInput: 'status', agent })).text, /执行/)
+  } finally {
+    workspace.cleanup()
+  }
+})
+
+test('/manager 重批整体核对保留待批准的 AC 检查：先重批计划，再单独批准', async () => {
+  const workspace = emptyWorkspace()
+  try {
+    const { tools, commands, agent } = await installArmed(workspace.dir)
+    const start = tools.find((tool) => tool.name === 'manager_start')
+    const plan = tools.find((tool) => tool.name === 'manager_plan')
+    await start.execute(
+      {
+        name: 'demo',
+        goal: '做点事',
+        acceptance: checked(['一条']),
+        verify: overallCheck('node test/run.js'),
+      },
+      { agent },
+    )
+    await plan.execute(
+      { parts: [{ title: '甲', files: ['a.js'], evidence: 'test', covers: ['AC-1'] }] },
+      { agent },
+    )
+    assert.equal((await commands[0].handler({ rawInput: 'approve', agent })).kind, 'success')
+
+    const projectPath = join(workspace.dir, '.scratch', 'demo', 'project.md')
+    const acceptancePath = join(workspace.dir, '.scratch', 'demo', 'acceptance.md')
+    const before = readFileSync(projectPath, 'utf8')
+    // 「## 标准」里的批准记录（指纹 + 时间），不是「- AC-1 在」那条编号登记。
+    const acLine = before.split('\n').find((line) => /^- AC-1 [0-9a-f]{4,64} /.test(line))
+    assert.ok(acLine, '批准后应有 AC-1 的检查批准记录')
+
+    // 同时改：AC-1 的声明（这一条待批准）与整体核对的声明（当前计划批准失效）。
+    writeFileSync(
+      acceptancePath,
+      readFileSync(acceptancePath, 'utf8').replace(
+        '- 证明了什么：命令 check 的退出码是 0（本次假执行器固定通过）',
+        '- 证明了什么：命令 check 的退出码是 0，且输出里有通过字样',
+      ),
+      'utf8',
+    )
+    writeFileSync(
+      projectPath,
+      before.replace(
+        '没证明什么：没有覆盖这条整体核对之外的其它行为',
+        '没证明什么：没有覆盖这条整体核对之外的其它行为，也没验证浏览器里的点击',
+      ),
+      'utf8',
+    )
+
+    const pending = await commands[0].handler({ rawInput: 'status', agent })
+    assert.match(pending.text, /整体核对在这次批准之后被改过/)
+    assert.match(pending.text, /待批准的检查：AC-1/)
+
+    // 失效期间单条检查批准被挡住 —— 整体核对只走计划批准契约。
+    const blocked = await commands[0].handler({ rawInput: 'approve-criteria AC-1', agent })
+    assert.equal(blocked.kind, 'error')
+    assert.match(blocked.text, /整体核对/)
+    assert.match(blocked.text, /重新批准/)
+
+    // 不重交计划，直接 /manager approve 重批：只重钉整体核对，待批准的 AC 检查原样留着。
+    const reapproved = await commands[0].handler({ rawInput: 'approve', agent })
+    assert.equal(reapproved.kind, 'success', reapproved.text)
+    assert.match(reapproved.text, /整体核对已重新批准/)
+    assert.match(reapproved.text, /证明了什么：命令 node test\/run\.js 跑过且退出码为 0/)
+    assert.match(
+      reapproved.text,
+      /没证明什么：没有覆盖这条整体核对之外的其它行为，也没验证浏览器里的点击/,
+    )
+    const afterReapprove = readFileSync(projectPath, 'utf8')
+    assert.equal(
+      afterReapprove.split('\n').find((line) => /^- AC-1 [0-9a-f]{4,64} /.test(line)),
+      acLine,
+      '重批整体核对不改 AC-1 的批准记录（仍按旧声明的时间与指纹留着）',
+    )
+    const stillPending = await commands[0].handler({ rawInput: 'status', agent })
+    assert.match(stillPending.text, /待批准的检查：AC-1/)
+    assert.doesNotMatch(stillPending.text, /整体核对在这次批准之后被改过/)
+
+    // 再单独批准 AC-1：这一步才把这一条的批准指纹换成新声明。
+    const criteria = await commands[0].handler({ rawInput: 'approve-criteria AC-1', agent })
+    assert.equal(criteria.kind, 'success', criteria.text)
+    assert.match(criteria.text, /已批准这些标准的检查：AC-1/)
+    assert.match(criteria.text, /证明了什么：命令 check 的退出码是 0，且输出里有通过字样/)
+    const afterCriteria = readFileSync(projectPath, 'utf8')
+    assert.notEqual(
+      afterCriteria.split('\n').find((line) => /^- AC-1 [0-9a-f]{4,64} /.test(line)),
+      acLine,
+      '单独批准后 AC-1 的批准记录换成新声明',
+    )
+    assert.doesNotMatch(
+      (await commands[0].handler({ rawInput: 'status', agent })).text,
+      /待批准的检查：AC-1/,
+    )
   } finally {
     workspace.cleanup()
   }
