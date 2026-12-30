@@ -60,7 +60,7 @@ npm 发布**不是收录前提**，但发布后市场能显示下载量、安装
 
 ```
 node scripts/check.js     # 32 个模块都能加载
-node test/run.js          # 727 条用例
+node test/run.js          # 730 条用例
 node scripts/pack-check.js # 打包清单自检
 ```
 
@@ -76,9 +76,17 @@ npm pack --dry-run
 
 ## 3. 版本
 
-当前 `0.9.1`。0.9.0 → 0.9.1 是项目面板的展示改进：长说明与 AC / P / 收尾卡片正文默认折叠、各自下箭头展开；不改状态格式、命令、工具、DSH 期望范围与已验证版本。`engines.dsh` 仍是 `>=0.2.3-alpha.2 <0.4.0`；`格式：2` 不升，没有新增迁移。**0.9.1 沿用 0.9.0 在 DSH 0.3.0-rc.5 上的真实补跑结论（2026-12-24）；rc.5 在已验证清单里，rc.4 不可复现、不写进清单。**
+当前 `0.9.2`。0.9.1 → 0.9.2 是 **DSH 0.4.0-rc.2 兼容**加一项新建项目引导改动：0.4 把工作区目录挪进默认环境（`Workspace.path` 移除），插件改用 `registry.environments.mainDirectory(defaultEnvironmentId)`；0.4 移除子代理的 `outputSchema` / `structured`，插件改为解析子对话最终助手文本里的 JSON 报告；`engines.dsh` 扩到 `>=0.2.3-alpha.2 <0.5.0`，`VERIFIED_VERSIONS` 加入 `0.4.0-rc.2`。`格式：2` 不升，没有新增迁移。**0.9.2 在 0.4.0-rc.2 上真实验过 doctor 与 awaiting（重载插件后）；子对话回报按 0.4 类型契约核对 + 单测，没有重新派分真实子对话；0.9.0 的 rc.5 真实补跑结论仍保留。**
 
-**0.9.1 发布说明**（GitHub Release 正文抄这一节即可）：
+**0.9.2 发布说明**（GitHub Release 正文抄这一节即可；验证范围与未验证项见本节末尾与下方「已知的未验证项」）：
+
+- **DSH 0.4.0-rc.2 兼容**：`engines.dsh` 从 `<0.4.0` 扩到 `>=0.2.3-alpha.2 <0.5.0`，`VERIFIED_VERSIONS` 加入 `0.4.0-rc.2`；`/manager doctor` 在 0.4.0-rc.2 上报「当前版本在清单里」。只实测了 rc.2，`0.4.0` 正式版不写进清单；`格式：2` 不升、没有新增迁移。
+- **工作区目录**：DSH 0.4 的 `Workspace` 不再带 `path`，目录改由默认环境给出。插件改用 `registry.environments.mainDirectory(defaultEnvironmentId)` 取主目录（旧版 `path` / `root` / `dir` 仍兼容），并显式抄出可能为原型 getter 的 `title`。修复 `/manager-panel/awaiting` 在 0.4 上返回空清单的问题：侧栏提示点与面板「哪些工作区有东西在等」恢复，0.4.0-rc.2 上已真实返回 9 个工作区（路径与标题正确）。
+- **子对话回报**：DSH 0.4 移除了 `SubagentStartRequest.outputSchema` 与 `SubagentResult.structured`。插件不再传 `outputSchema`；先检查 `stopReason`（非 `completed` 不读 `output`），再从 `result.output`（`ContentBlock[]`）取 `text` 块，解析其中的 JSON 报告 —— 纯 JSON、```` ```json ```` 代码块、前后带说明都能认；解析后仍走原来的 `checkReport` 语义校验。旧版 `structured` 对象保留兼容。派分提示词改为要求子对话**收工时把报告直接作为最后一条助手消息**发回。
+- **新建项目引导**：工作区已有项目时，主对话先读已有项目文档（`.scratch/<项目名>/` 下的 `map.md` / `spec.md` / `plan.md` / `project.md` / `acceptance.md`，有哪个读哪个；项目多时只看与这次新建相关的），**不通读代码**；没有项目时也提醒只读需要的文件。`/manager` 的短回话与 README 同步；这是提示词层面，插件不会主动把文档塞进上下文。
+- **验证**：`node test/run.js` **730/730** 全绿（本地 Node v24.15.0）；`node scripts/check.js && node scripts/pack-check.js` 退出码 0。真实 0.4.0-rc.2 安装（2026-12-30，Windows；DSH 运行时 Node 24.22.3 / Electron 44.11.5）上，禁用/启用插件行重载后：`/manager-panel/doctor` 报「DSH 版本：0.4.0-rc.2」「期望范围：>=0.2.3-alpha.2 <0.5.0」「已验证清单：…、0.4.0-rc.2　—— 当前版本在清单里」「能力齐全」；`/manager-panel/awaiting` 从空清单恢复为 9 个工作区。**子对话回报没有在 0.4.0-rc.2 上重新派分真实子对话**：按 0.4 的 `SubagentResult` / `SubagentStartRequest` 类型契约核对，并用单测覆盖 `childRunner` 的入参与解析（本会话未武装、没有已批准项目）。0.9.0 在 rc.5 上的真实补跑结论保留，0.9.2 没有重跑它。逐项证据见 [docs/verification/0.9.2-dsh-0.4.md](docs/verification/0.9.2-dsh-0.4.md)。
+
+**0.9.1 发布说明（历史）**（0.9.1 只做项目面板折叠展示）：
 
 - **长说明默认折叠**：项目目标、面板与区块导语、裁决卡和「更多操作」的说明默认只露约 3 行；内容真的超过 3 行才出现「展开全文 ▾」，点开看全文，底部「收起 ▴」恢复。展开状态按块独立保存，每 2 秒轮询刷新时不会自动收起；说明原文不删改。
 - **AC / P / 收尾卡片**：AC 卡的编号 + 标准正文、P 卡的编号 + 标题 + 状态 + 重试次数、收尾区块的标题与当前状态行始终可见；卡片正文（AC：「怎么核对」+ 检查声明；P：证据 + 最近一次检查 + 审查；收尾：摘要 + 证据 + 重跑检查 + 整体核对）整块默认约 3 行，每张卡一个下箭头。警告 / 报错（缺声明、待批准、越界、作废旧结果）留在折叠外，始终可见。
@@ -148,7 +156,7 @@ npm pack --dry-run
 
 ## 4. CI
 
-`.github/workflows/ci.yml` 在 PR 与 push 到 `main`/`master` 时跑 Node 22 与 24，三个检查同上。**已实际跑过且全绿**。0.9.0 的提交 `28bdd67` push 后 CI 通过（Linux / Node 22 与 24）；0.9.1 的提交在推送后同样由 GitHub Actions 跑这套矩阵，发布前以 CI 结果为准。
+`.github/workflows/ci.yml` 在 PR 与 push 到 `main`/`master` 时跑 Node 22 与 24，三个检查同上。**已实际跑过且全绿**。0.9.0 的提交 `28bdd67` 与 0.9.1 的提交 `b2a845d` 在 CI 的 Linux / Node 22、24 矩阵上通过；0.9.2 的提交在推送后由同一矩阵验证，发布前以 CI 结果为准。
 
 ## 5. 发版（需要 npm 凭据，人来做）
 
@@ -159,20 +167,21 @@ npm publish --access public
 
 发布之后**不要相信 `+ name@version` 那行**：
 
-1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.9.1），`dist.tarball` 能下载。
+1. 查 `https://registry.npmjs.org/dsh-project-manager-plugin`：`dist-tags.latest` 必须等于 `package.json` 里的版本（当前 0.9.2），`dist.tarball` 能下载。
 2. 在干净 profile 里真装一遍：`dsh plugin --profile test add dsh-project-manager-plugin`。
 3. 新包名可能先留一个 `0.0.0-stage` 占位壳；国内镜像还可能把旧壳当 `latest`（`registry.npmmirror.com`），必要时让它重新抓取：`curl -X PUT https://registry.npmmirror.com/dsh-project-manager-plugin/sync`。
 
 ## 已知的未验证项
 
-- `engines.dsh` 的已验证范围目前到 0.2.3-alpha.2、0.3.0-rc.1 与 0.3.0-rc.5（0.9.0 真实补跑）—— 上界 `<0.4.0` 是声明，不是实测；清单外的版本靠运行时能力探测而不是版本号来工作，能不能用看 `/manager doctor` 的能力清单
+- `engines.dsh` 的已验证范围目前到 0.2.3-alpha.2、0.3.0-rc.1、0.3.0-rc.5（0.9.0 真实补跑）与 0.4.0-rc.2（0.9.2 在真实安装上验过 doctor / awaiting；子对话回报为 0.4 类型契约核对 + 单测）—— 上界 `<0.5.0` 与 `0.4.0` 正式版是声明，不是实测；清单外的版本靠运行时能力探测而不是版本号来工作，能不能用看 `/manager doctor` 的能力清单
 - **0.9.0 的真实补跑在 DSH 0.3.0-rc.5 上逐项通过（2026-12-24），详见 [docs/verification/0.9.0-real-rerun.md](docs/verification/0.9.0-real-rerun.md)**。补跑目标原为 0.3.0-rc.4，本机安装已自动更新到 **0.3.0-rc.5**，rc.4 不可复现；0.9.0 没有在 rc.4 上补跑，rc.4 不在已验证清单里。补跑沿用既有 Standard 会话与 `acceptance-credibility` 项目（用户接受，不是新会话 + 一次性工作区）；收尾验收（`manager_accept`）的整体核对执行与用户最终确认已于 2026-12-24 完成；`plugin_manager` 的 bundle / plugin 行未取得；Chat preset 未实测。只在本轮完成的范围内记录证据，不扩成整个 0.3 系列的保证。
 - rc.3→rc.4、rc.4→rc.5 的升级指南在安装里缺段，包内也没有 changelog；rc.5 上的结论只来自已完成的运行时实测与源码核对，不等于官方保证。
 - `plugin_manager` 的 bundle / plugin 行若仍因权限拿不到，就不写成已核对；active 由工具注册、路由、客户端槽位与运行时行为证明。
 - Chat preset 下 `manager_*` 不可见来自 DSH 的 rc.2 升级指南（内置 Chat 只留网页工具）；0.9.0 的本轮补跑使用的是 Standard 会话，未在 Chat 模式实测。
 - 测试只在 Windows 上跑过；CI 跑的是 Linux（Node 22 / 24）且已绿
-- 0.9.0 与 0.9.1 的自动化测试在本机 Windows / Node v24.15.0 上跑过（727 条全绿）；0.9.0 的提交 `28bdd67` 在 CI 的 Linux / Node 22、24 矩阵上通过；0.9.1 的提交在推送后由同一矩阵验证。
+- 0.9.0 与 0.9.1 的自动化测试在本机 Windows / Node v24.15.0 上跑过（727 条全绿）；0.9.2 在本机 Windows / Node v24.15.0 上跑过（730 条全绿）。0.9.0 的提交 `28bdd67` 与 0.9.1 的提交 `b2a845d` 在 CI 的 Linux / Node 22、24 矩阵上通过；0.9.2 的提交在推送后由同一矩阵验证。
 - 0.9.1 只改项目面板的折叠展示；没有重跑 rc.5 的完整真实补跑，沿用 0.9.0 的已确认结论。
+- 0.9.2 在 0.4.0-rc.2 上没有重新派分真实子对话（本会话未武装、没有已批准且可派分的项目）；`childRunner` 的 0.4 形状与解析由单测 + `SubagentResult` / `SubagentStartRequest` 类型契约核对覆盖。0.9.2 也没有在 0.4.0-rc.2 上重跑完整项目流程或面板写动作 + 通知；真实运行证据只有重载后的 `/manager-panel/doctor` 与 `/manager-panel/awaiting`。详见 [docs/verification/0.9.2-dsh-0.4.md](docs/verification/0.9.2-dsh-0.4.md)。
 - git 快照只在少数真实仓库上验证过
 - 没有对「DSH 升级后插件能不能装上」做过回归；`/manager doctor` 只能事后告诉你缺了什么
 - 改包名之前装过的 profile 不会自动迁移，需要重装

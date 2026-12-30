@@ -1224,6 +1224,49 @@ test('面板找不到活跃会话时记「待通知」，裁决照常成功', as
   }
 })
 
+test('/awaiting 在 DSH 0.4 上从默认环境取工作区目录：Workspace 没有 path 也能列出', async () => {
+  const { dir, cleanup } = temp()
+  try {
+    projectWithPlan(dir)
+    const lookedUp = []
+    // 0.4 的 Workspace 字段可能是原型 getter：展开会丢标题，必须显式读。
+    const modern = { id: 'ws-1', defaultEnvironmentId: 'env-1', sessionIds: [] }
+    Object.defineProperty(modern, 'title', { enumerable: false, get: () => '演示工作区' })
+    const routes = hostPanel({
+      services: {
+        workspaceRegistry: {
+          list: () => [
+            modern,
+            { path: dir, title: '旧版工作区' },
+            { id: 'ws-2', title: '没有环境', defaultEnvironmentId: '', sessionIds: [] },
+          ],
+          environments: {
+            mainDirectory: (id) => {
+              lookedUp.push(id)
+              if (id === 'env-1') return dir
+              throw new Error('没有这个环境')
+            },
+          },
+        },
+      },
+    })
+
+    const response = await routes.get(`${PANEL_PREFIX}/awaiting`).resource(
+      new Request(`http://local${PANEL_PREFIX}/awaiting`),
+    )
+    const body = await response.json()
+
+    assert.equal(response.status, 200)
+    assert.deepEqual(body.workspaces, [
+      { path: dir, title: '演示工作区', waiting: true },
+      { path: dir, title: '旧版工作区', waiting: true },
+    ])
+    assert.deepEqual(lookedUp, ['env-1'], '旧版 path 不再去查环境；没有环境 id 的条目跳过')
+  } finally {
+    cleanup()
+  }
+})
+
 /** 面板路由的延迟注册：webServer 可能在 apply 之后才就绪。 */
 const ROUTES = [
   { kind: 'exact', path: `${PANEL_PREFIX}/projects` },

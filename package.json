@@ -1,6 +1,6 @@
 {
   "name": "dsh-project-manager-plugin",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "把一次项目交付拆成部分、分派给子对话、按验收标准收工。",
   "keywords": [
     "dsh",
@@ -40,7 +40,7 @@
   ],
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.3-alpha.2 <0.4.0"
+    "dsh": ">=0.2.3-alpha.2 <0.5.0"
   },
   "dsh": {
     "bundle": {

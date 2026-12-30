@@ -174,16 +174,18 @@ test('报告里逐项列出能力，缺的标出来并给结论', () => {
   assert.match(text, /本环境跑不了项目/)
 })
 
-test('已验证清单包含 0.3.0-rc.1 与 0.3.0-rc.5：升级后的自检认得出实测过的版本', () => {
+test('已验证清单包含 0.3.0-rc.1、0.3.0-rc.5 与 0.4.0-rc.2：升级后的自检认得出实测过的版本', () => {
   assert.ok(VERIFIED_VERSIONS.includes('0.2.3-alpha.2'), '老版本仍算已验证')
   assert.ok(VERIFIED_VERSIONS.includes('0.3.0-rc.1'), '0.3.0-rc.1 是实测过的版本')
   assert.ok(VERIFIED_VERSIONS.includes('0.3.0-rc.5'), '0.3.0-rc.5 是 0.9.0 真实补跑过的版本')
+  assert.ok(VERIFIED_VERSIONS.includes('0.4.0-rc.2'), '0.4.0-rc.2 是 0.9.2 实际安装上验证过的版本')
   assert.ok(!VERIFIED_VERSIONS.includes('0.3.0-rc.4'), '0.9.0 没有在 rc.4 上补跑，不能写进清单')
+  assert.ok(!VERIFIED_VERSIONS.includes('0.4.0'), '只实测了 rc.2，不能把 0.4.0 正式版写进清单')
 
-  for (const version of ['0.3.0-rc.1', '0.3.0-rc.5']) {
+  for (const version of ['0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-rc.2']) {
     const text = formatDoctorReport({
       version,
-      expected: '>=0.2.3-alpha.2 <0.4.0',
+      expected: '>=0.2.3-alpha.2 <0.5.0',
       workspace: 'D:\\demo',
       projects: [],
       capabilities: [],

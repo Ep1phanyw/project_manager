@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { formatStatus } from '../lib/format.js'
-import { REPORT_SCHEMA } from '../lib/host.js'
+import { REPORT_SCHEMA, childRunner, readReport } from '../lib/host.js'
 import { createProjectState } from '../lib/project-state.js'
 import { memoryStore } from './memory-store.js'
 import { checked } from './fixtures.js'
@@ -71,6 +71,86 @@ test('派分时把这一部分的任务描述交给子对话', async () => {
   assert.match(seen.prompt, /做登录页/)
   assert.match(seen.prompt, /src\/login\.js/)
   assert.match(seen.prompt, /能登录/)
+  // DSH 0.4：回报是最终助手文本里的 JSON 报告，不再靠 outputSchema / structured。
+  assert.match(seen.prompt, /最后一条助手消息/)
+  assert.match(seen.prompt, /合法的 JSON 对象/)
+  assert.doesNotMatch(seen.prompt, /按结构化结果回报/)
+})
+
+test('子对话报告解析：0.4 的最终文本 JSON、代码块、夹着说明与旧版 structured 都认', () => {
+  const output = (text) => ({ stopReason: 'completed', output: [{ type: 'text', text }] })
+  const report = { ...GOOD_REPORT }
+
+  // 0.4：SubagentResult.output 是 ContentBlock[]，报告是最终助手文本。
+  assert.deepEqual(readReport(output(JSON.stringify(report))), report)
+  // 代码块 + 前后说明
+  assert.deepEqual(
+    readReport(
+      output(['先做完了，报告如下：', '```json', JSON.stringify(report, null, 2), '```', '结束。'].join('\n')),
+    ),
+    report,
+  )
+  // 直接夹在说明文字中间（没有代码块）
+  assert.deepEqual(readReport(output(`报告：${JSON.stringify(report)} 以上。`)), report)
+  // 旧版：structured 对象仍然认
+  assert.deepEqual(readReport({ structured: report, stopReason: 'completed' }), report)
+  // 非 completed 的 stopReason：不读 output，算没回报（0.4 的 output 可能是残缺的）
+  assert.equal(
+    readReport({ stopReason: 'error', output: [{ type: 'text', text: JSON.stringify(report) }] }),
+    null,
+  )
+  assert.equal(
+    readReport({ stopReason: 'max-tokens', output: [{ type: 'text', text: JSON.stringify(report) }] }),
+    null,
+  )
+  // 没有报告 JSON
+  assert.equal(readReport(output('做完了，都挺好')), null)
+  // 报告内容合不合规不在这里判：交给 checkReport
+  assert.deepEqual(readReport(output('{"status":"差不多完成了"}')), { status: '差不多完成了' })
+})
+
+test('childRunner 按 0.4 的契约起子对话：不传 outputSchema，读最终文本里的 JSON 报告', async () => {
+  let spec = null
+  let disposed = false
+  const ctx = {
+    get: (name) =>
+      name === 'subagents'
+        ? {
+            startActivation: async (input) => {
+              spec = input
+              return {
+                childId: 'child-1',
+                result: Promise.resolve({
+                  stopReason: 'completed',
+                  output: [
+                    {
+                      type: 'text',
+                      text: `报告如下：\n\`\`\`json\n${JSON.stringify(GOOD_REPORT)}\n\`\`\``,
+                    },
+                  ],
+                }),
+                dispose: async () => {
+                  disposed = true
+                },
+              }
+            },
+          }
+        : undefined,
+  }
+
+  const run = childRunner(ctx, { id: 'parent' }, 'D:\\work')
+  const outcome = await run({ part: { id: 'P1' }, prompt: '做登录页', signal: undefined })
+
+  assert.equal(outcome.ok, true, outcome.problem)
+  assert.equal(outcome.report.status, 'done')
+  assert.equal(outcome.sessionId, 'child-1')
+  assert.equal('outputSchema' in spec, false, '0.4 起不再传 outputSchema')
+  assert.equal(spec.provider, 'spawn')
+  assert.equal(spec.label, 'project_manager P1')
+  assert.deepEqual(spec.prompt, [{ type: 'text', text: '做登录页' }])
+  assert.equal(spec.cwd, 'D:\\work')
+  assert.equal(spec.delivery, 'parent')
+  assert.equal(disposed, true, '结束后要释放激活')
 })
 
 test('子对话自己失败时记为可重试，项目不崩', async () => {

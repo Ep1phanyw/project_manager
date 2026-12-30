@@ -210,6 +210,7 @@ test('裸 /manager 的引导先看工作区现状：有约定文件与顶层条�
     assert.match(brief, /git/)
     assert.match(brief, /README\.md/, '顶层条目要列出来')
     assert.match(brief, /现状摘要/)
+    assert.match(brief, /不要通读整个仓库的代码/, '没有项目时也不要通读代码')
   } finally {
     workspace.cleanup()
   }
@@ -288,6 +289,9 @@ test('工作区已有项目时裸 /manager 先提一句，再照样进新建流�
     assert.match(brief, /demo-map/)
     assert.match(brief, /manager_start/)
     assert.match(brief, /manager_plan/)
+    assert.match(result.text, /主对话会先读已有项目文档/)
+    assert.match(brief, /先读项目文档，不要通读代码/)
+    assert.match(brief, /不要为了新建项目去读整个仓库的代码/)
 
     // 看状态仍然方便：/manager status 与 /manager <项目名> 都看得到。
     const status = await commands[0].handler({ rawInput: 'status', agent })

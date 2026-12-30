@@ -286,6 +286,15 @@ test('新建项目引导：先看现状，再按雾的大小选 wayfinder 或直
   assert.match(brief, /demo-map/)
   assert.match(brief, /README\.md、lib/)
 
+  // 工作区已有项目：先读项目文档，不要为了新建项目通读仓库代码。
+  assert.match(brief, /先读项目文档，不要通读代码/)
+  assert.match(brief, /\.scratch\/<项目名>\//)
+  for (const doc of ['map.md', 'spec.md', 'plan.md', 'project.md', 'acceptance.md']) {
+    assert.match(brief, new RegExp(doc.replace('.', '\\.')))
+  }
+  assert.match(brief, /不要为了新建项目去读整个仓库的代码/)
+  assert.ok(brief.indexOf('先读项目文档') < brief.indexOf('再读 README'), '项目文档要排在 README 前面读')
+
   // 两条路：大而模糊走 wayfinder（正文走 manager_flow_skill），小而清楚直接问需求。
   assert.match(brief, /wayfinder/)
   assert.match(brief, /manager_flow_skill/)
@@ -329,6 +338,8 @@ test('新建项目引导不拦已有项目与地图：只提一句，不读工�
   assert.match(empty, /还没有项目/)
   assert.doesNotMatch(empty, /已经有 \d+ 个项目/)
   assert.doesNotMatch(empty, /画了一半的地图/)
+  assert.doesNotMatch(empty, /先读项目文档/)
+  assert.match(empty, /只读需要的文件，不要通读整个仓库的代码/)
 })
 
 test('只有一张地图时换成「接着解」短引导：地图路径 + Work through the map，不打三步', () => {
